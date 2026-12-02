@@ -463,8 +463,19 @@ if __name__ == "__main__":
     ap.add_argument("--metrics-id", default=""); ap.add_argument("--bid-id", default="")
     ap.add_argument("--status", default="", choices=["", "final", "iteration", "draft"])
     ap.add_argument("--notes", default=""); ap.add_argument("--json", action="store_true")
+    ap.add_argument("--result-out", default="", help="write the Bid Check result JSON the proposal render gate reads (B8 v1.89)")
     a = ap.parse_args()
     r = compute(a.workbook, a.cost_map, a.tabs, a.project, a.metrics_id, a.bid_id, a.status, a.notes)
+    if a.result_out:
+        import datetime as _dt, hashlib as _hl
+        res = {"kind": "fb-bid-check-result/1", "tool": "print kit metrics/india_metrics.py", "source": "india",
+               "status": a.status, "project": a.project, "estimate_file": os.path.basename(a.workbook),
+               "estimate_sha256": _hl.sha256(open(a.workbook, "rb").read()).hexdigest(), "bid_price": r["bid_price"],
+               "flags": None, "reconciles": r["reconciles"], "tabs": a.tabs,
+               "ran_at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+               "output": ["India workbook read (B17): row written, no comparison to past bids in this tool.",
+                          f"reconciles: {r['reconciles']} {r['reconcile_notes']}"]}
+        json.dump(res, open(a.result_out, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
     r.pop("_units_raw", None); r.pop("_grout_found", None); r.pop("_v2", None)
     if a.json:
         print(json.dumps(r, indent=1, ensure_ascii=False))

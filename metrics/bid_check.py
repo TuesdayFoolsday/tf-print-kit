@@ -36,6 +36,35 @@ def fnum(x):
         return None
 
 
+def sha256_of(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 16), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def write_result(a, r, out, flags):
+    """Bid Check result for the proposal render gate (render/gates.py, gate c): which estimate, which price, what it said."""
+    import datetime as _dt, json as _json
+    est = a.estimate_file or (a.export if a.source == "tradesmen" else "")
+    if not est:
+        sys.exit("STOP: --result-out needs --estimate-file (the estimate of record whose price goes on the proposal)")
+    sha = sha256_of(est)
+    if a.source == "chat":
+        c = _json.load(open(a.export, encoding="utf-8"))
+        if c.get("estimate_sha256") and c["estimate_sha256"] != sha:
+            sys.exit("STOP: the compact JSON was made from a different Estimate Lines file than --estimate-file")
+    res = {"kind": "fb-bid-check-result/1", "tool": "print kit metrics/bid_check.py", "source": a.source,
+           "status": a.status, "project": r["project"], "estimate_file": os.path.basename(est), "estimate_sha256": sha,
+           "bid_price": r["bid_price"], "flags": flags, "reconciles": r["reconciles"],
+           "ran_at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"), "output": out}
+    with open(a.result_out, "w", encoding="utf-8") as f:
+        _json.dump(res, f, indent=1, ensure_ascii=False)
+    print(f"Bid Check result written: {a.result_out}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("export"); ap.add_argument("cost_map"); ap.add_argument("history")
@@ -50,13 +79,19 @@ def main():
     ap.add_argument("--grout-walls", default="", help="by-wall export: 'Wall name=32oc; Other wall=full' (David)")
     ap.add_argument("--conditions", default="", help="the bid's '... - Wall Conditions.md' (07 Estimate)")
     ap.add_argument("--conditions-url", default="", help="its SharePoint webUrl, stored as conditions_file")
-    ap.add_argument("--source", default="tradesmen", choices=["tradesmen", "system"],
-                    help="system = compact JSON from _Knowledge/Takeoff Calculator/system_metrics.py (System Rules A35)")
+    ap.add_argument("--source", default="tradesmen", choices=["tradesmen", "system", "chat"],
+                    help="system = compact JSON from _Knowledge/Takeoff Calculator/system_metrics.py (System Rules A35); "
+                         "chat = compact JSON from metrics/chat_estimate.py (System Rules A36)")
     ap.add_argument("--bid-id", default="")
+    ap.add_argument("--estimate-file", default="",
+                    help="the estimate of record (Tradesmen XML, system Estimate .xlsx, Estimate Lines .json); its SHA-256 "
+                         "goes in the --result-out file (render gate c, System Rules B8 v1.89)")
+    ap.add_argument("--result-out", default="", help="write the Bid Check result JSON the proposal render gate reads")
     a = ap.parse_args()
     wg = dict(x.split("=", 1) for x in (p.strip() for p in a.grout_walls.split(";")) if "=" in x)
-    if a.source == "system" and not a.export.lower().endswith(".json"):
-        sys.exit("STOP: --source system needs the compact JSON from system_metrics.py")
+    if a.source in ("system", "chat") and not a.export.lower().endswith(".json"):
+        sys.exit(f"STOP: --source {a.source} needs the compact JSON from "
+                 + ("system_metrics.py" if a.source == "system" else "chat_estimate.py --compact"))
     r = m.compute(a.export, a.cost_map, a.project, a.bid_id, wall_grout={k.strip(): v.strip().lower() for k, v in wg.items()},
                   source=a.source)
     if a.source == "system":
@@ -65,6 +100,13 @@ def main():
         if _c.get("source") != "system":
             sys.exit("STOP: this JSON was not made by system_metrics.py (no source=system)")
         r["estimator"] = "FB system (/takeoff)"
+        r["source_detail"] = _c.get("source_detail", "")
+    if a.source == "chat":
+        import json as _json
+        _c = _json.load(open(a.export, encoding="utf-8"))
+        if _c.get("source") != "chat":
+            sys.exit("STOP: this JSON was not made by chat_estimate.py (no source=chat)")
+        r["estimator"] = "Chat estimate (Estimate Lines)"
         r["source_detail"] = _c.get("source_detail", "")
     raw, (lf, mf), v2 = r.pop("_units_raw"), r.pop("_factors"), r.pop("_v2", {})
     nwalls = r.pop("walls", 0)
@@ -93,6 +135,7 @@ def main():
     rng = [h for h in hist if h.get("estimate_status", "final") == "final"]
     urows = U.finish(raw, r["metrics_id"], r["project"], a.source, a.status, lf, mf, grout_spec=a.grout,
                      basis=("FB system estimate (/takeoff), line items by size" if a.source == "system" else
+                            "Chat estimate (Estimate Lines), crew spread by lay days" if a.source == "chat" else
                             "Tradesmen by wall (grout per wall, David)" if nwalls else "Tradesmen line items by size")
                            + (f"; {qnote}" if qnote else ""),
                      notes=r["notes"], v2=v2)
@@ -187,6 +230,8 @@ def main():
                    f"${allin / pcs:,.2f} per block/brick.")
     out.append(f"{flags} labor flag(s) outside history ±{TOL:.0%}." if flags else "Labor inside the historical range on every material and size.")
     print("\n".join(out))
+    if a.result_out:
+        write_result(a, r, out, flags)
 
     if a.units_pending_out and r["reconciles"] == "y" and a.units:
         uheader, _ = ml.bl.load(a.units)

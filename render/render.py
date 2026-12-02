@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Render a Fenimore-Blythe masonry proposal PDF from a bid JSON.
 
-    python render/render.py samples/unt-jazz.json            # -> out/FB_Proposal_<slug>_<date>_R<n>.pdf
-    python render/render.py samples/unt-jazz.json --html     # also keep the rendered HTML for inspection
+    python render/render.py <bid.json> --estimate <estimate> --learned-rules "Learned Rules.md" \
+        --price-book "Price Book Latest.csv" [--out DIR] [--html]      # -> FB_Proposal_<slug>_<date>_R<n>.pdf
+
+Three gates run first (render/gates.py, System Rules B8 step 1a, v1.89): (a) the bid JSON carries the SHA-256 of the
+current Learned Rules.md, (b) the Learned Rules check passes on the estimate and the bid JSON, (c) the bid JSON holds
+the Bid Check result for the same estimate, or "skipped by David". A stop builds no PDF (exit 3). No switch turns
+them off.
 
 Pipeline: JSON -> derived fields -> Jinja2 -> HTML -> Chromium (Playwright) + Paged.js -> PDF
           -> (optional) append NCTRCA SBE certificate PDF.
@@ -23,6 +28,7 @@ from pypdf import PdfReader, PdfWriter
 
 sys.path.insert(0, str(Path(__file__).parent))
 from bond import bond_add  # noqa: E402
+import gates  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE_DIR = ROOT / "template"
@@ -217,9 +223,21 @@ def main() -> None:
     ap.add_argument("bid_json")
     ap.add_argument("--html", action="store_true", help="keep rendered HTML next to the PDF")
     ap.add_argument("--out", default=None, help="output directory (default: out/)")
+    ap.add_argument("--estimate", action="append", default=[],
+                    help="the estimate whose price goes on the proposal (repeat for an alternate in its own file)")
+    ap.add_argument("--learned-rules", default=None, help="the current _Knowledge/Learned Rules.md")
+    ap.add_argument("--price-book", default=None, help="_Knowledge/Price Book/Price Book Latest.csv (Learned Rule 22)")
     args = ap.parse_args()
 
-    ctx = prepare(json.loads(Path(args.bid_json).read_text(encoding="utf-8")))
+    raw = json.loads(Path(args.bid_json).read_text(encoding="utf-8"))
+    try:
+        gate_rec = gates.check(raw, args.bid_json, args.estimate, args.learned_rules, args.price_book)
+    except gates.GateStop as e:
+        print(str(e), file=sys.stderr)
+        sys.exit(3)
+    print("Gates passed: (a) Learned Rules current, (b) rules check, (c) Bid Check "
+          + ("skipped by David" if isinstance(gate_rec["bid_check"], dict) else "on this estimate"))
+    ctx = prepare(raw)
     check_cert(ctx["bid"]["attach_cert"])
     out_dir = Path(args.out) if args.out else OUT_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -250,6 +268,7 @@ def main() -> None:
         body_pdf.rename(final_pdf)
     if args.html:
         (out_dir / f"{name}.html").write_text(html, encoding="utf-8")
+    (out_dir / f"{name}.gates.json").write_text(json.dumps(gate_rec, indent=1, ensure_ascii=False), encoding="utf-8")
     print(f"{final_pdf}  ({pages + extra} pages; bond add ${ctx['bid']['bond_amount']:,}; valid through {ctx['bid']['valid_through']})")
 
 

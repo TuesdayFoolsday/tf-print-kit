@@ -3,9 +3,29 @@
 Renders a bid JSON to a PDF (the only proposal format; the .docx was dropped Nov 1 2026).
 
     pip install -r requirements.txt   # Playwright + Chromium must already be available
-    python3 render/render.py samples/sample.json
+    python3 render/render.py <bid.json> --estimate <estimate> --learned-rules "Learned Rules.md" \
+        --price-book "Price Book Latest.csv" [--out DIR]
 
-Output goes to `out/`.
+Output goes to `out/`, with `<name>.gates.json` beside the PDF.
+
+## Proposal gates (System Rules B8 step 1a, v1.89)
+
+Render stops (exit 3, no PDF) unless all three pass — there is no switch to turn them off:
+
+- **(a)** the bid JSON's `learned_rules_sha256` = SHA-256 of the current Learned Rules.md (`checks/rules_check.py hash`);
+- **(b)** `checks/rules_check.py` passes on the estimate and the bid JSON: no coded Learned Rule missed (LR 19, 20, 22,
+  27, 30, 32, 33) and every other rule answered in `rules_answers` ("applied: …" / "n/a: …");
+- **(c)** the bid JSON's `bid_check` holds the Bid Check result for the same estimate (`bid_check.py … --result-out`,
+  matched by SHA-256), or the words "skipped by David".
+
+## Estimate Lines (a price built in chat)
+
+    python3 metrics/chat_estimate.py "<Project> - Estimate Lines - <date HHMM> CT.json" --xlsx "<Project> - Estimate - <date HHMM> CT.xlsx"
+    python3 metrics/chat_estimate.py "<Estimate Lines>.json" --compact c.json --item base
+    python3 metrics/bid_check.py c.json "Cost Map.csv" "Merged Bid Metrics.csv" --source chat --status iteration \
+        --units "Merged Bid Metrics Units.csv" --estimate-file "<Estimate Lines>.json" --result-out bc.json
+
+The Lines file is the estimate of record (System Rules A36): Bid Metrics rows are `ch-<project slug>`, source `chat`.
 
 ## Price book
 

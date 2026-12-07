@@ -32,7 +32,10 @@ Stops (exit 1, "STOP: ...") on a missing or wrong field. Never guesses.
 """
 import argparse, hashlib, json, math, os, re, sys
 
-VERSION = "1.0"
+VERSION = "1.1"
+# v1.1 (David 2026-12-07, Lockheed B020; approved in chat): profit may go to 0.50 (specialty work such as
+# Lockheed at 40%). General conditions and overhead stay at 0 to 0.30.
+MARKUP_MAX = {"general_conditions": 0.30, "overhead": 0.30, "profit": 0.50}
 FORMAT = "fb-estimate-lines/1"
 UNIT_CLASSES = {"cmu_gray": "CMU", "cmu_arch": "CMU", "brick": "BRI", "stone": "LIS", "cast_stone": "CST"}
 CLASSES = {"CMU", "BRI", "LIS", "CST", "GRC", "MOR", "REB", "RES", "WIR", "FEE", "SCA", "CLN", "ANC", "FLA", "DRI",
@@ -77,8 +80,9 @@ def load(path):
         stop(f"tax must be included, exempt or excluded (got {d['tax']!r}).")
     for k in ("general_conditions", "overhead", "profit"):
         v = num(d["markups"].get(k), f"markups.{k}")
-        if not 0 <= v <= 0.30:
-            stop(f"markups.{k} {v} is outside 0 to 0.30.")
+        hi = MARKUP_MAX[k]
+        if not 0 <= v <= hi:
+            stop(f"markups.{k} {v} is outside 0 to {hi:.2f}.")
     ids = set()
     for it in d["bid_items"]:
         if it.get("id") in ids or not it.get("id"):

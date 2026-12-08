@@ -31,6 +31,7 @@ from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.formula import ArrayFormula
 from openpyxl.worksheet.table import Table, TableStyleInfo
+from openpyxl.worksheet.views import Selection
 
 UNIT_TYPES = [("cmu_gray", "Gray CMU"), ("cmu_arch", "Architectural CMU"), ("brick", "Brick"),
               ("stone", "Stone"), ("cast_stone", "Cast stone")]
@@ -446,6 +447,11 @@ def build(a, P):
         "lay columns = laying only, any grout. 'Fill' rows: 8\" and 12\" CMU by measured grout fill. Each estimate behind a row: Units tab.", font=F_NOTE)
     add_table(sh["Labor by Size"], "tblUnitStats", *T["tblUnitStats"], fmts=uf, start=4,
               widths=[18, 9, 13, 7, 9, 12, 10, 34, 10, 34, 13, 12, 11, 11, 10, 10, 9, 12, 11])
+    # add_table froze this sheet at B5 (rows + column A). openpyxl's freeze_panes setter replaces the <pane> but
+    # keeps the extra <selection> elements it added for the 4-pane split, so re-freezing at A5 (rows only) left a
+    # duplicate "bottomLeft" selection and a "bottomRight" selection for a pane that no longer exists. Excel then
+    # repairs the view of this sheet (sheet4.xml) on open. Reset the selections before changing the freeze.
+    sh["Labor by Size"].sheet_view.selection = [Selection()]
     sh["Labor by Size"].freeze_panes = "A5"
     add_table(sh["Units"], "tblUnits", *T["tblUnits"],
               fmts={"units": INT, "labor_per_unit": RATE, "units_per_manday": "#,##0.0", "material_per_unit": RATE, "sell_per_unit": RATE,

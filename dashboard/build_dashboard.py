@@ -38,7 +38,35 @@ UNIT_TYPES = [("cmu_gray", "Gray CMU"), ("cmu_arch", "Architectural CMU"), ("bri
 PER = [("sf", "#,##0"), ("labor_per_sf", "$#,##0.00"), ("sf_per_manday", "#,##0.0"),
        ("material_per_sf", "$#,##0.00"), ("sell_per_sf", "$#,##0.00")]
 STD_WAGES = "Bricklayer $30 · Foreman $65 · Laborer $20 · Operator $27 /hr"
-PERIODS = ["All", "YTD", "Trailing 12 months"]
+PERIODS = ["All", "YTD", "Quarter to date", "Previous quarter", "Trailing 12 months", "Previous year"]
+FAR_FUTURE = dt.date(9999, 12, 31)
+
+
+def quarter_start(d):
+    return dt.date(d.year, 3 * ((d.month - 1) // 3) + 1, 1)
+
+
+def period_bounds(period, today):
+    """(from, to) the Period picker means on `today`, inclusive. Python twin of the C5/C6 sheet formulas (the tests hold
+    the two together). Open ended periods run to 9999-12-31 so a bid with a bid date still ahead stays in them.
+    FX-10 (David 2026-12-08): the year change must not hide 2026 - 'Previous year' and 'Trailing 12 months' keep it in view
+    all of 2027, and the data tables always hold every year (only the view is cut)."""
+    if period == "YTD":
+        return dt.date(today.year, 1, 1), FAR_FUTURE
+    if period == "Quarter to date":
+        return quarter_start(today), FAR_FUTURE
+    if period == "Previous quarter":
+        q = quarter_start(today)
+        prev = dt.date(q.year - 1, 10, 1) if q.month == 1 else dt.date(q.year, q.month - 3, 1)
+        return prev, q - dt.timedelta(days=1)
+    if period == "Trailing 12 months":
+        m = today.month
+        y = today.year - 1
+        last = (dt.date(y + (m == 12), m % 12 + 1, 1) - dt.timedelta(days=1)).day     # EDATE clips to the month end
+        return dt.date(y, m, min(today.day, last)), FAR_FUTURE
+    if period == "Previous year":
+        return dt.date(today.year - 1, 1, 1), dt.date(today.year - 1, 12, 31)
+    return dt.date(2000, 1, 1), FAR_FUTURE
 GC_SUFFIX = {"llc", "inc", "lp", "i", "ltd", "co", "corp", "company", "construction", "constructors", "contractors",
              "contracting", "general", "group", "builders", "national", "services", "the"}
 GC_KEEP_APART = {"arco murray", "rudick joeris", "evans consulting"}   # different firms the suffix rule would merge
@@ -419,7 +447,7 @@ def build(a, P):
         tabs.append("Open Jobs")
     tabs += ["Movers", "Bid Log", "About"]
     sh = {n: wb.create_sheet(n) for n in tabs}
-    for nm, ref in (("Period", "Dashboard!$C$4"), ("PeriodFrom", "Dashboard!$C$5")):
+    for nm, ref in (("Period", "Dashboard!$C$4"), ("PeriodFrom", "Dashboard!$C$5"), ("PeriodTo", "Dashboard!$C$6")):
         dn = DefinedName(nm, attr_text=ref)
         if hasattr(wb.defined_names, "add"):
             wb.defined_names.add(dn)
@@ -428,7 +456,7 @@ def build(a, P):
 
     bd = this("tblBidLog", "bid_date")
     add_table(sh["Bid Log"], "tblBidLog", *T["tblBidLog"],
-              formulas=[("in_period", (f'=IF({bd}="",IF(Period="All",1,0),IF({bd}>=PeriodFrom,1,0))', None))],
+              formulas=[("in_period", (f'=IF({bd}="",IF(Period="All",1,0),IF(AND({bd}>=PeriodFrom,{bd}<=PeriodTo),1,0))', None))],
               fmts={"bid_date": DATE, "submitted_amount": MONEY, "project_amount": MONEY},
               widths=[26, 40, 12, 26, 11, 11, 13, 9, 11, 13, 9])
     add_table(sh["By GC"], "tblGCs", *T["tblGCs"], formulas=stat_formulas("tblGCs", "GC", "gc_group"),
@@ -487,8 +515,19 @@ def build(a, P):
     c = ws["C4"]; c.value, c.font, c.fill = a.period, F_INPUT, FILL_INPUT
     dv = DataValidation(type="list", formula1='"' + ",".join(PERIODS) + '"', allow_blank=False)
     ws.add_data_validation(dv); dv.add("C4")
-    put(ws, "A5", "From"); put(ws, "C5", '=IF(C4="YTD",DATE(YEAR(TODAY()),1,1),IF(C4="Trailing 12 months",EDATE(TODAY(),-12),DATE(2000,1,1)))', DATE)
-    put(ws, "E4", "Period drives hit rates (by bid date). Labor $/SF uses every estimate.", font=F_NOTE)
+    asof = getattr(a, "as_of", "") or ""
+    if asof:
+        d_ = dt.date.fromisoformat(asof)
+        today_x = f"DATE({d_.year},{d_.month},{d_.day})"
+    else:
+        today_x = "TODAY()"
+    qs = f"DATE(YEAR({today_x}),3*INT((MONTH({today_x})-1)/3)+1,1)"
+    put(ws, "A5", "From"); put(ws, "C5", (
+        f'=IF(C4="YTD",DATE(YEAR({today_x}),1,1),IF(C4="Quarter to date",{qs},IF(C4="Previous quarter",EDATE({qs},-3),'
+        f'IF(C4="Trailing 12 months",EDATE({today_x},-12),IF(C4="Previous year",DATE(YEAR({today_x})-1,1,1),DATE(2000,1,1))))))'), DATE)
+    put(ws, "A6", "To"); put(ws, "C6", (
+        f'=IF(C4="Previous quarter",{qs}-1,IF(C4="Previous year",DATE(YEAR({today_x})-1,12,31),DATE(9999,12,31)))'), DATE)
+    put(ws, "E4", "Period (From to To) drives hit rates by bid date; every year stays in the data. Labor $/SF uses every estimate.", font=F_NOTE)
 
     r0 = 7
     put(ws, f"A{r0}", "Labor $/SF by unit type — Crew Page base wage, before burden and OH&P", font=F_SECTION)
@@ -730,6 +769,7 @@ def main():
     ap.add_argument("--out", default="Dashboard.xlsx"); ap.add_argument("--data", default="Dashboard Data.txt")
     ap.add_argument("--previous", default="", help="folder holding the current Dashboard Data parts (skip unchanged)")
     ap.add_argument("--period", default="YTD", choices=PERIODS)
+    ap.add_argument("--as-of", default="", help="YYYY-MM-DD: treat this as today in the period formulas (tests); default the live TODAY()")
     ap.add_argument("--stamp", default=dt.datetime.now().strftime("%Y-%m-%d %H:%M"))
     ap.add_argument("--no-recalc", action="store_true")
     a = ap.parse_args()

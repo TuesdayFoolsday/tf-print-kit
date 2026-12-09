@@ -51,7 +51,9 @@ Flow 3 setup for the 5th part: see [dashboard/FLOW3.md](dashboard/FLOW3.md).
 **Year change (FX-10, David 2026-12-08).** The Period picker (`Dashboard!C4`) offers All, YTD, Quarter to date, Previous
 quarter, Trailing 12 months and Previous year, with From (`C5`) and To (`C6`) shown under it. Only the view is cut by
 period; every year stays in the data tables, so nothing from 2026 is dropped when 2027 starts. `--period` sets the
-choice the nightly build opens with (default YTD; on Jan 1 YTD is 2027 only, so Trailing 12 months or Previous year show 2026).
+choice the nightly build opens with. Default `auto` (David 2026-12-08): the workbook opens on Trailing 12 months in
+January and on YTD in every other month (a formula on today's date, so it switches on Jan 1 and Feb 1 by itself). Pass
+`--period YTD` (or any period) to fix it.
 `--as-of YYYY-MM-DD` is for tests. Bid IDs are `<year>-<number>-<gc slug>`: December stays 2026, January on is 2027
 (`python3 bidlog/bid_log.py next-id ... --gc <name>` makes the next one; the number counts within the year).
 

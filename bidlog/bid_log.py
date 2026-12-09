@@ -7,6 +7,11 @@ Unattended runs never rewrite 'Bid Log 2026.csv'. Every change is one small JSON
         --set status=submitted --set submitted_amount=7024631 [--set col=value ...] [--json patch.json]
     python3 bidlog/bid_log.py merge "Bid Log 2026.csv" <pending_dir> --out "Merged Bid Log.csv"
     python3 bidlog/bid_log.py show  "Bid Log 2026.csv" <pending_dir> <bid_id>     # one merged row
+    python3 bidlog/bid_log.py next-id "Bid Log 2026.csv" <pending_dir> --gc "Suffolk" [--date YYYY-MM-DD]   # -> 2026-214-suffolk
+
+Bid IDs are <year>-<number>-<gc slug> (FX-10, David 2026-12-08): the year is the calendar year (Chicago) the bid row is
+created - bids dated in December stay 2026, January on is 2027 - and the number counts up within that year. The file
+name 'Bid Log 2026.csv' is just the file; it holds every year.
 
 Patch file = {"bid_id": "...", "ts": "YYYY-MM-DDTHH:MM-06:00", "by": "<run or chat>", "set": {"<column>": "<value>"}}
   * bid_id not in the base -> a new row (needs at least project and status); else only the named fields change.
@@ -18,6 +23,7 @@ File name: '<YYYY-MM-DD HHMM> <bid_id>.json'. Writing the same change twice is h
 uploaded over the base (helper agent + byte-for-byte check) and the applied files move to 'Pending/Bid Log/Merged'.
 """
 import argparse, csv, datetime as dt, glob, json, os, re, sys
+from zoneinfo import ZoneInfo
 
 STATUSES = {"invited", "passed", "bidding", "submitted", "awarded", "lost", "closed"}
 TAXES = {"included", "exempt", "excluded", ""}
@@ -28,6 +34,44 @@ def load(path):
         r = csv.reader(f)
         header = next(r)
         return header, [row for row in r]
+
+
+BID_ID = re.compile(r"^(\d{4})-(\d+)-([a-z0-9][a-z0-9-]*)$")
+CT = ZoneInfo("America/Chicago")
+
+
+def today_ct():
+    return dt.datetime.now(CT).date()
+
+
+def gc_slug(gc):
+    return re.sub(r"[^a-z0-9]+", "-", (gc or "").lower()).strip("-") or "gc"
+
+
+def next_bid_id(existing_ids, gc, when):
+    """<when.year>-<highest number used in that year + 1>-<gc slug>. `when` is the date the row is created (Chicago)."""
+    top = 0
+    for i in existing_ids:
+        m = BID_ID.match(i or "")
+        if m and int(m.group(1)) == when.year:
+            top = max(top, int(m.group(2)))
+    return f"{when.year}-{top + 1}-{gc_slug(gc)}"
+
+
+def id_year_note(p):
+    """'' or a note when a new row's bid_id year is not the year of its own date (invite_date, else the patch time).
+    Not an error: older rows and hand-made ids stay as they are."""
+    m = BID_ID.match(p.get("bid_id") or "")
+    if not m:
+        return ""
+    when = (p.get("set") or {}).get("invite_date") or (p.get("ts") or "")[:10]
+    try:
+        y = dt.date.fromisoformat(when).year
+    except ValueError:
+        return ""
+    if int(m.group(1)) != y:
+        return f"bid_id {p['bid_id']} starts {m.group(1)} but the row is dated {when} - IDs take the year of the date the row is created (Dec stays 2026, Jan on is 2027)"
+    return ""
 
 
 def now_ct():
@@ -101,6 +145,9 @@ def merge(base_path, pdir):
             continue
         bid = p["bid_id"]
         if bid not in idx:
+            n = id_year_note(p)
+            if n:
+                notes.append(f"· {name}: {n}")
             rows.append([bid] + [""] * (len(header) - 1))
             idx[bid] = len(rows) - 1
         row = rows[idx[bid]]
@@ -146,6 +193,8 @@ def cmd_patch(a):
         json.dump(p, f, ensure_ascii=False, indent=1)
         f.write("\n")
     kind = "change to" if p["bid_id"] in {r[0] for r in rows} else "NEW row"
+    if kind == "NEW row" and id_year_note(p):
+        print("⚠ " + id_year_note(p))
     print(f"Upload (new file in _Knowledge/Pending/Bid Log): {name}  ({os.path.getsize(path)} bytes) — {kind} {p['bid_id']}")
     return 0
 
@@ -176,6 +225,13 @@ def cmd_show(a):
     return 1
 
 
+def cmd_next_id(a):
+    rows = merge(a.base, a.pending)[1] if a.pending and os.path.isdir(a.pending) else load(a.base)[1]
+    when = dt.date.fromisoformat(a.date) if a.date else today_ct()
+    print(next_bid_id([r[0] for r in rows], a.gc, when))
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -184,6 +240,8 @@ def main():
     p = sp.add_parser("merge"); p.add_argument("base"); p.add_argument("pending"); p.add_argument("--out", required=True)
     p.add_argument("--list", action="store_true"); p.set_defaults(f=cmd_merge)
     p = sp.add_parser("show"); p.add_argument("base"); p.add_argument("pending"); p.add_argument("bid_id"); p.set_defaults(f=cmd_show)
+    p = sp.add_parser("next-id"); p.add_argument("base"); p.add_argument("pending"); p.add_argument("--gc", required=True)
+    p.add_argument("--date", default=""); p.set_defaults(f=cmd_next_id)
     a = ap.parse_args()
     sys.exit(a.f(a) or 0)
 

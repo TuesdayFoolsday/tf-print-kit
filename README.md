@@ -48,6 +48,13 @@ refuses a mix of nights, and loads the workbook's tables. The build recalculates
 headline numbers before saying "Upload: yes". If the data ever outgrows the parts the build says "add a part": raise `PARTS` in `build_dashboard.py`, add `partN` to the Office Script, Flow 3 and the courier. Never drop a table or column.
 Flow 3 setup for the 5th part: see [dashboard/FLOW3.md](dashboard/FLOW3.md).
 
+**Year change (FX-10, David 2026-12-08).** The Period picker (`Dashboard!C4`) offers All, YTD, Quarter to date, Previous
+quarter, Trailing 12 months and Previous year, with From (`C5`) and To (`C6`) shown under it. Only the view is cut by
+period; every year stays in the data tables, so nothing from 2026 is dropped when 2027 starts. `--period` sets the
+choice the nightly build opens with (default YTD; on Jan 1 YTD is 2027 only, so Trailing 12 months or Previous year show 2026).
+`--as-of YYYY-MM-DD` is for tests. Bid IDs are `<year>-<number>-<gc slug>`: December stays 2026, January on is 2027
+(`python3 bidlog/bid_log.py next-id ... --gc <name>` makes the next one; the number counts within the year).
+
 ## Bid Metrics v2 backfill (existing estimates)
 
     python3 metrics/backfill_v2.py "Merged Bid Metrics.csv" "Merged Units.csv" "Cost Map.csv" sources.json --out <dir> [--write]

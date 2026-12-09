@@ -39,6 +39,7 @@ PER = [("sf", "#,##0"), ("labor_per_sf", "$#,##0.00"), ("sf_per_manday", "#,##0.
        ("material_per_sf", "$#,##0.00"), ("sell_per_sf", "$#,##0.00")]
 STD_WAGES = "Bricklayer $30 · Foreman $65 · Laborer $20 · Operator $27 /hr"
 PERIODS = ["All", "YTD", "Quarter to date", "Previous quarter", "Trailing 12 months", "Previous year"]
+AUTO_PERIOD = "auto"   # --period auto (default): January -> Trailing 12 months, other months -> YTD
 FAR_FUTURE = dt.date(9999, 12, 31)
 
 
@@ -512,7 +513,6 @@ def build(a, P):
     put(ws, "A1", "Preconstruction Dashboard", font=F_TITLE)
     put(ws, "A2", P["stamp"], font=F_NOTE)
     put(ws, "A4", "Period (pick)", font=F_BOLD)
-    c = ws["C4"]; c.value, c.font, c.fill = a.period, F_INPUT, FILL_INPUT
     dv = DataValidation(type="list", formula1='"' + ",".join(PERIODS) + '"', allow_blank=False)
     ws.add_data_validation(dv); dv.add("C4")
     asof = getattr(a, "as_of", "") or ""
@@ -521,6 +521,13 @@ def build(a, P):
         today_x = f"DATE({d_.year},{d_.month},{d_.day})"
     else:
         today_x = "TODAY()"
+    if a.period == AUTO_PERIOD:
+        # FX-10 follow-up (David 2026-12-08): January opens on Trailing 12 months (so 2026 is still in view); every other
+        # month opens on YTD. The cell holds a formula on live TODAY(), so it switches by itself on Jan 1 and Feb 1.
+        c = ws["C4"]; c.value = f'=IF(MONTH({today_x})=1,"Trailing 12 months","YTD")'
+        c.font, c.fill = F_INPUT, FILL_INPUT
+    else:
+        c = ws["C4"]; c.value, c.font, c.fill = a.period, F_INPUT, FILL_INPUT
     qs = f"DATE(YEAR({today_x}),3*INT((MONTH({today_x})-1)/3)+1,1)"
     put(ws, "A5", "From"); put(ws, "C5", (
         f'=IF(C4="YTD",DATE(YEAR({today_x}),1,1),IF(C4="Quarter to date",{qs},IF(C4="Previous quarter",EDATE({qs},-3),'
@@ -768,7 +775,8 @@ def main():
     ap.add_argument("--open-jobs", default="", help="Open Jobs.csv from jobcost/open_jobs.py (Open Jobs tab)")
     ap.add_argument("--out", default="Dashboard.xlsx"); ap.add_argument("--data", default="Dashboard Data.txt")
     ap.add_argument("--previous", default="", help="folder holding the current Dashboard Data parts (skip unchanged)")
-    ap.add_argument("--period", default="YTD", choices=PERIODS)
+    ap.add_argument("--period", default=AUTO_PERIOD, choices=PERIODS + [AUTO_PERIOD],
+                    help="opening Period; auto (default) = Trailing 12 months in January, YTD in every other month")
     ap.add_argument("--as-of", default="", help="YYYY-MM-DD: treat this as today in the period formulas (tests); default the live TODAY()")
     ap.add_argument("--stamp", default=dt.datetime.now().strftime("%Y-%m-%d %H:%M"))
     ap.add_argument("--no-recalc", action="store_true")

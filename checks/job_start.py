@@ -10,26 +10,42 @@ folder under their real names (sub-folder `Takeoff Calculator` kept), then runs:
 It answers with one green list, or with STOP lines (exit 1) and nothing written. For the stage it:
   1. checks that every file the stage needs is there and can be used (versions, a calculated rate table, the C8 line);
   2. copies the calculators to `<out>/code/*.py` (SharePoint holds them as .txt) and checks that each one compiles;
-  3. writes `<out>/Stage Brief - <stage>.md`: the System Rules sections this stage needs, cut word for word by rule
-     number, the Takeoff Rules method sections (no change log), and Learned Rules in full for a proposal. The brief
-     lists every rule it names but does not hold, with its title, so nothing is hidden: `--rule` prints any of them;
+  3. writes `<out>/Stage Brief - <stage>.md`: the Standing limits of System Rules (they win over every other rule and
+     have no rule number; v1.1: in every brief), the System Rules sections this stage needs, cut word for word by rule
+     number, the Takeoff Rules method sections (no change log), and Learned Rules in full for pricing and for a
+     proposal. The brief lists every rule it names but does not hold, with its title, so nothing is hidden: `--rule`
+     prints any of them;
   4. writes `<out>/start.json`: versions and SHA-256 of each file (the Learned Rules hash is the one the bid JSON needs).
 System Rules.md stays ONE file and the only source of truth: the pricing calculator reads C8 from it and the proof
 check hashes it. The brief is a cut of it for the chat to read, never a second copy to edit.
 A STOP is reported to David and never worked around.
+
+v1.1 (David 2026-12-14, "Yes" to corrections 1 and 2 after the replay of ACC Fort Worth 60%, Lennar Ranchland WTP and
+Project Lone Star: 25 of 85 replayed steps needed a rule that no brief held). The stage lists below now hold those
+rules; the Standing limits are in every brief; Learned Rules are in the price brief; Takeoff Rules section 10 is in
+the price brief. Each chat runs the `start` stage first, so a rule in `start` is read in every chat.
 """
 import argparse, ast, hashlib, json, os, re, shutil, sys
 
-VERSION = "1.0"
+VERSION = "1.1"
 # System Rules sections for each chat stage. A0 (chat first) is in every stage.
 STAGES = {
-    "start":    ["A0", "B1a", "B13", "C2"],
-    "takeoff":  ["A0", "A33"],
-    "price":    ["A0", "A35", "A36", "B7", "B14", "B17", "C8"],
-    "proposal": ["A0", "A36", "B6", "B8", "C6"],
-    "done":     ["A0", "A15", "B1a", "B5", "B16", "C1", "C6"],
+    # start: lock, folder, prices, the upload paths (C2) + connect the kit and courier (C7), IDs (C1), filing and names
+    # (B2, C4), addenda (A17), the Bids task (A14), the handoff file and the /takeoff lock (A33), task words (A10a, A11)
+    "start":    ["A0", "B1a", "B13", "C2", "C7", "C1", "B2", "C4", "A17", "A14", "A33", "A10a", "A11"],
+    # takeoff: + the Conditions note at approval (A15 f) and saved code only / input keys (A35 a, d, e)
+    "takeoff":  ["A0", "A33", "A15", "A35"],
+    # price: + the Conditions note when David adds conditions in /job (A15 f)
+    "price":    ["A0", "A35", "A36", "B7", "B14", "B17", "C8", "A15"],
+    # proposal: + the Snapshot (B9); proposal names (C4) are in start
+    "proposal": ["A0", "A36", "B6", "B8", "C6", "B9"],
+    # done: + the final Bid Metrics row (A35 step 7, B7), the Snapshot (B9, A35 f), the stage tag (A14), task words
+    "done":     ["A0", "A15", "B1a", "B5", "B16", "C1", "C6", "A35", "B7", "B9", "A14", "A10a", "A11"],
 }
-TAKEOFF_SECTIONS = {"takeoff": [str(n) for n in range(1, 13)], "price": ["13"]}       # Takeoff Rules "## N." sections
+# Takeoff Rules "## N." sections. price: section 10 holds "a change after the approval needs a new read-back".
+TAKEOFF_SECTIONS = {"takeoff": [str(n) for n in range(1, 13)], "price": ["10", "13"]}
+LEARNED_IN_BRIEF = ("price", "proposal")                # Learned Rules in full (v1.0: proposal only)
+STANDING = re.compile(r"(?m)^\*\*Standing limits\b")
 CALCS = {"takeoff": ["takeoff_calc.py.txt"],
          "price": ["takeoff_calc.py.txt", "price_takeoff.py.txt", "check_estimate_proof.py.txt", "system_metrics.py.txt"]}
 OPTIONAL = {"takeoff": ["compare_tradesmen.py.txt"]}          # used only when a Tradesmen export of the job exists
@@ -67,6 +83,16 @@ def system_rules(text):
             raise SystemExit(f"STOP: System Rules has rule {rid} two times. Ask David.")
         body[rid] = text[pos:end].rstrip("\n") + "\n"; title[rid] = ttl.rstrip(". ")
     return body, title, (m.group(1) if m else None)
+
+
+def standing_limits(text):
+    """The Standing limits block of System Rules, word for word, or None. It has no rule number: it starts at the
+    line `**Standing limits` and runs to the first numbered rule."""
+    m = STANDING.search(text)
+    first = RULE.search(text, m.end()) if m else None
+    if not m or not first:
+        return None
+    return text[m.start():first.start()].rstrip("\n") + "\n"
 
 
 def takeoff_rules(text):
@@ -115,6 +141,9 @@ def run(kit, stage, out, extra_rules):
     sr = read(P("System Rules.md")); body, title, srv = system_rules(sr)
     if not srv:
         stops.append("STOP: System Rules.md does not start with '# System Rules v<number>'.")
+    limits = standing_limits(sr)
+    if not limits:
+        stops.append("STOP: System Rules has no 'Standing limits' block before its first numbered rule. Every brief needs it. Ask David.")
     want = list(dict.fromkeys(STAGES[stage] + list(extra_rules)))
     for r in want:
         if r not in body:
@@ -175,7 +204,8 @@ def run(kit, stage, out, extra_rules):
              f"Cut by print kit checks/job_start.py v{VERSION} from System Rules v{srv}"
              + (f" and Takeoff Rules v{trv}" if tsec and TAKEOFF_SECTIONS.get(stage) else "")
              + ". Word for word. System Rules.md is the source of truth: if this brief and the file differ, the file wins. Never edit this brief.\n"]
-    named = set()
+    named = set(re.findall(r"\b([ABC]\d+[a-z]?)\b", limits))
+    parts.append("\n## Standing limits (in every brief; they win over every other rule)\n\n" + limits)
     parts.append("\n## System Rules for this stage\n")
     for r in want:
         parts.append("\n" + body[r]); named |= set(re.findall(r"\b([ABC]\d+[a-z]?)\b", body[r]))
@@ -183,7 +213,7 @@ def run(kit, stage, out, extra_rules):
         parts.append("\n## Takeoff Rules for this stage\n\n" + thead.split("\n", 1)[1].strip() + "\n")
         for s in TAKEOFF_SECTIONS[stage]:
             parts.append("\n" + tsec[s])
-    if stage == "proposal":
+    if stage in LEARNED_IN_BRIEF:
         parts.append("\n## Learned Rules (in full)\n\n" + read(P("Learned Rules.md")))
     others = sorted((named & set(body)) - set(want), key=lambda x: (x[0], int(re.sub(r"\D", "", x)), x))
     parts.append("\n## Rules named above that are NOT in this brief\nRead one with `job_start.py <kit> --rule <id>` when the work touches it.\n"
@@ -191,7 +221,9 @@ def run(kit, stage, out, extra_rules):
     brief = "".join(parts); bp = os.path.join(out, f"Stage Brief - {stage}.md")
     with open(bp, "w", encoding="utf-8") as f:
         f.write(brief)
-    rec["brief"] = {"file": os.path.basename(bp), "bytes": len(brief.encode()), "rules": want, "not_included": others}
+    rec["brief"] = {"file": os.path.basename(bp), "bytes": len(brief.encode()), "rules": want, "not_included": others,
+                    "standing_limits": True, "learned_rules_in_full": stage in LEARNED_IN_BRIEF,
+                    "takeoff_sections": TAKEOFF_SECTIONS.get(stage, []) if tsec else []}
     with open(os.path.join(out, "start.json"), "w", encoding="utf-8") as f:
         json.dump(rec, f, indent=1, ensure_ascii=False); f.write("\n")
     for n, d in rec["files"].items():

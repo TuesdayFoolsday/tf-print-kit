@@ -114,6 +114,30 @@ def parse_date(s: str) -> date:
     raise ValueError(f"Unrecognized date: {s!r} (use YYYY-MM-DD)")
 
 
+def alternate(no: int, a) -> dict:
+    """One alternate for the template. The scope changes (add / delete / qualify) are optional: an alternate with
+    none of them prints its title and price only (found on Poly America Building 9, 2026-12-11: a missing key
+    stopped the render with a template error). A missing title or amount stops with a plain message."""
+    if not isinstance(a, dict):
+        raise SystemExit(f"STOP: alternate {no} in the bid JSON is not an object.")
+    title = str(a.get("title") or "").strip()
+    if not title:
+        raise SystemExit(f"STOP: alternate {no} in the bid JSON has no title.")
+    amt = a.get("amount")
+    if isinstance(amt, bool) or not isinstance(amt, (int, float)):
+        raise SystemExit(f"STOP: alternate {no} ({title}) in the bid JSON has no amount (a number).")
+    out = {"no": no, **a}
+    for k in ("add", "delete", "qualify"):
+        v = out.get(k)
+        if v in (None, "", [], {}):            # missing or empty (an empty list was the workaround before this fix)
+            out[k] = ""
+        elif isinstance(v, str):
+            out[k] = v.strip()
+        else:
+            raise SystemExit(f"STOP: alternate {no} ({title}): {k!r} must be text (got {type(v).__name__}).")
+    return out
+
+
 def prepare(raw: dict) -> dict:
     d = json.loads(json.dumps(raw))  # deep copy
     bid = d["bid"]
@@ -130,7 +154,7 @@ def prepare(raw: dict) -> dict:
     bid["bond_amount"] = bond_add(bid["base_bid"])
     addenda = bid.get("addenda") or []
     bid["addenda_text"] = ", ".join(str(a) for a in addenda) if addenda else "None received"
-    bid["alternates"] = [{"no": i + 1, **a} for i, a in enumerate(bid.get("alternates") or [])]
+    bid["alternates"] = [alternate(i + 1, a) for i, a in enumerate(bid.get("alternates") or [])]
     # Optional breakout of the Base Bid by building/area, shown on page 1 ("included in Base Bid"); must add up.
     bid["breakout"] = [{"label": str(b["label"]), "amount": int(round(float(b["amount"])))} for b in (bid.get("breakout") or [])]
     if bid["breakout"] and sum(b["amount"] for b in bid["breakout"]) != int(bid["base_bid"]):

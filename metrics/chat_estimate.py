@@ -32,9 +32,16 @@ Stops (exit 1, "STOP: ...") on a missing or wrong field. Never guesses.
 """
 import argparse, hashlib, json, math, os, re, sys
 
-VERSION = "1.1"
+VERSION = "1.2"
 # v1.1 (David 2026-12-07, Lockheed B020; approved in chat): profit may go to 0.50 (specialty work such as
 # Lockheed at 40%). General conditions and overhead stay at 0 to 0.30.
+# v1.2 (found on Poly America Building 9, 2026-12-08; David 2026-12-13, 10:38 PM CT, chat: "ok" to fixing it; goes
+# live only when David merges it): the compact JSON for the Bid Check names the CREW part of the labor. Before, it
+# gave the crew's hours with ALL the labor dollars (crew + item labor on grout, rebar, cleaning lines), so labor at
+# the standard wages read too low. Now, as for India's workbooks (india_metrics.py v2b): the hours and the
+# standard-wage ratio are measured on the crew lines only ("crew_paid"), each row carries its crew dollars (12th
+# value), and item labor is not priced again; its hours count at the standard crew rate. bid_metrics.py reads both.
+# A wall row (id "<size>-CHAT") is always laying labor, whatever the wall label says. No price changes.
 MARKUP_MAX = {"general_conditions": 0.30, "overhead": 0.30, "profit": 0.50}
 FORMAT = "fb-estimate-lines/1"
 UNIT_CLASSES = {"cmu_gray": "CMU", "cmu_arch": "CMU", "brick": "BRI", "stone": "LIS", "cast_stone": "CST"}
@@ -290,7 +297,8 @@ def compact(d, item_id, lines_path):
         desc = f'{w["size"]}" {w["label"]}' if w["material"].startswith("cmu") else w["label"]
         stone = w["material"] in ("stone", "cast_stone")
         rows.append([cls, f'{w["size"]}-CHAT', desc, float(w["sf"]), "SF", float(w["sf"]) if stone else u["pcs"],
-                     "SF" if stone else "Pieces", crew_base * share + u["lab"], u["mat"], cd * masons * share, ""])
+                     "SF" if stone else "Pieces", crew_base * share + u["lab"], u["mat"], cd * masons * share, "",
+                     crew_base * share])               # 12th value: the crew (paid by the hour) part of the labor
     for r in rows_p:
         c = r["class"]
         if c in ("CREW", "EQ", "JOB") or (c in UNIT_CLASSES.values() and r.get("wall")):
@@ -300,7 +308,7 @@ def compact(d, item_id, lines_path):
             q, qu = (r["final"] / 42.0 if r.get("bag_lb") == 80 else r["final"] * r["bag_lb"] / 3000.0), "CbcYds"
         elif qu.upper() == "LF":
             qu = "LinFt"
-        rows.append([c, r["name"][:24], r["name"], q, qu, q, qu, r["lab"], r["mat"] + r["eq"], 0, ""])
+        rows.append([c, r["name"][:24], r["name"], q, qu, q, qu, r["lab"], r["mat"] + r["eq"], 0, "", 0.0])   # item labor: no crew dollars
     mk = (1 + d["markups"]["general_conditions"]) * (1 + d["markups"]["overhead"]) * (1 + d["markups"]["profit"])
     matl = [r for r in rows_p if r["class"] not in ("CREW", "EQ", "JOB")]
     material = sum(r["mat"] + r["eq"] for r in matl); mtax = sum(r["mat_tax"] + r["eq_tax"] for r in matl)
@@ -310,6 +318,8 @@ def compact(d, item_id, lines_path):
     labor_base = sum(r["lab"] for r in rows_p)
     if abs(sum(x[7] for x in rows) - labor_base) > 0.01 or abs(sum(x[8] for x in rows) - material) > 0.01:
         stop("internal: compact rows do not carry every labor and material dollar.")
+    if abs(sum(x[11] for x in rows) - crew_base) > 0.01:
+        stop("internal: compact rows do not carry every crew dollar.")
     T = {"material": material, "misc_taxable": 0, "tax_rate": rate, "mat_total": (material + mtax) * mk,
          "crew_total": labor_cost * mk, "equip_total": eqp * mk, "misc_total": job * mk, "sub_total": 0, "clean_total": 0,
          "oh_pct": d["markups"]["overhead"], "profit_pct": round(d["markups"]["profit"] * (1 + d["markups"]["overhead"]), 4),
@@ -326,6 +336,7 @@ def compact(d, item_id, lines_path):
             "rows": [[round(x, 4) if isinstance(x, float) else x for x in r] for r in rows],
             "totals": {k: round(v, 4) if isinstance(v, float) else v for k, v in T.items()},
             "wages": W, "hours": {k: round(v, 1) for k, v in H.items()},
+            "crew_paid": round(crew_base, 4),          # base wages of the crew lines only: what "hours" were paid
             "source": "chat", "chat_estimate_version": VERSION, "bid_item": it["id"],
             "estimate_sha256": sha256(lines_path), "source_detail": detail}
 

@@ -4,7 +4,8 @@
     python render/render.py <bid.json> --estimate <estimate> --learned-rules "Learned Rules.md" \
         --price-book "Price Book Latest.csv" [--out DIR] [--html]      # -> FB_Proposal_<slug>_<date>_R<n>.pdf
 
-Three gates run first (render/gates.py, System Rules B8 step 1a, v1.89): (a) the bid JSON carries the SHA-256 of the
+The gates run first (render/gates.py, System Rules B8 step 1a, v1.89; a system Estimate also meets gates d and e:
+its proof check result in "estimate_proof" and its Takeoff Checks record in "takeoff_checks"). Gates a to c: (a) the bid JSON carries the SHA-256 of the
 current Learned Rules.md, (b) the Learned Rules check passes on the estimate and the bid JSON, (c) the bid JSON holds
 the Bid Check result for the same estimate, or "skipped by David". A stop builds no PDF (exit 3). No switch turns
 them off.

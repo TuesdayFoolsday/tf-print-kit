@@ -18,6 +18,20 @@ Render stops (exit 3, no PDF) unless all three pass — there is no switch to tu
 - **(c)** the bid JSON's `bid_check` holds the Bid Check result for the same estimate (`bid_check.py … --result-out`,
   matched by SHA-256), or the words "skipped by David".
 
+## Start check and Stage Brief (`/job`, `/takeoff`)
+
+    python3 checks/job_start.py <kit folder> --stage start|takeoff|price|proposal|done --out <work folder>
+    python3 checks/job_start.py <kit folder> --rule B16                      # print one rule, word for word
+
+The kit folder holds the current `_Knowledge` files under their real names. The tool checks them (versions, a
+calculated rate table, rule C8), copies the calculators to `<out>/code`, and writes `Stage Brief - <stage>.md` and
+`start.json` (hashes; the Learned Rules hash for the bid JSON). A brief is a word-for-word cut of System Rules for one
+stage: the Standing limits (every brief), the rules of the stage (`STAGES` in the tool), the Takeoff Rules sections,
+and Learned Rules in full for `price` and `proposal`. A chat runs `start` first, then the stage it works in.
+A STOP writes nothing. The stage lists were proven by a replay of 3 past jobs (v1.1, 2026-12-14): change them only
+with a new replay: make the five briefs, then `python3 checks/stage_replay.py <out folder>` (85 steps, each with the
+rule it needs; exit 1 when a rule is not in a brief).
+
 ## Estimate Lines (a price built in chat)
 
     python3 metrics/chat_estimate.py "<Project> - Estimate Lines - <date HHMM> CT.json" --xlsx "<Project> - Estimate - <date HHMM> CT.xlsx"

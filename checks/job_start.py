@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""Start check and Stage Brief for a /job or /takeoff chat (David 2026-12-14: "I approve" to the plan, Part 2).
+
+One command in place of a list of written start steps. The chat downloads the current `_Knowledge` files into one
+folder under their real names (sub-folder `Takeoff Calculator` kept), then runs:
+
+    python3 checks/job_start.py <kit folder> --stage takeoff|price|proposal|done|start --out <work folder>
+    python3 checks/job_start.py <kit folder> --rule B16 [--rule C2]        # print one or more rules, word for word
+
+It answers with one green list, or with STOP lines (exit 1) and nothing written. For the stage it:
+  1. checks that every file the stage needs is there and can be used (versions, a calculated rate table, the C8 line);
+  2. copies the calculators to `<out>/code/*.py` (SharePoint holds them as .txt) and checks that each one compiles;
+  3. writes `<out>/Stage Brief - <stage>.md`: the System Rules sections this stage needs, cut word for word by rule
+     number, the Takeoff Rules method sections (no change log), and Learned Rules in full for a proposal. The brief
+     lists every rule it names but does not hold, with its title, so nothing is hidden: `--rule` prints any of them;
+  4. writes `<out>/start.json`: versions and SHA-256 of each file (the Learned Rules hash is the one the bid JSON needs).
+System Rules.md stays ONE file and the only source of truth: the pricing calculator reads C8 from it and the proof
+check hashes it. The brief is a cut of it for the chat to read, never a second copy to edit.
+A STOP is reported to David and never worked around.
+"""
+import argparse, ast, hashlib, json, os, re, shutil, sys
+
+VERSION = "1.0"
+# System Rules sections for each chat stage. A0 (chat first) is in every stage.
+STAGES = {
+    "start":    ["A0", "B1a", "B13", "C2"],
+    "takeoff":  ["A0", "A33"],
+    "price":    ["A0", "A35", "A36", "B7", "B14", "B17", "C8"],
+    "proposal": ["A0", "A36", "B6", "B8", "C6"],
+    "done":     ["A0", "A15", "B1a", "B5", "B16", "C1", "C6"],
+}
+TAKEOFF_SECTIONS = {"takeoff": [str(n) for n in range(1, 13)], "price": ["13"]}       # Takeoff Rules "## N." sections
+CALCS = {"takeoff": ["takeoff_calc.py.txt"],
+         "price": ["takeoff_calc.py.txt", "price_takeoff.py.txt", "check_estimate_proof.py.txt", "system_metrics.py.txt"]}
+OPTIONAL = {"takeoff": ["compare_tradesmen.py.txt"]}          # used only when a Tradesmen export of the job exists
+NEEDS = {"start": ["System Rules.md", "Learned Rules.md"],
+         "takeoff": ["System Rules.md", "Takeoff Rules.md", "Lay Rate Table.xlsx"],
+         "price": ["System Rules.md", "Takeoff Rules.md", "Lay Rate Table.xlsx", "Learned Rules.md"],
+         "proposal": ["System Rules.md", "Learned Rules.md", "Scope Library.md", "Quote Defaults.md"],
+         "done": ["System Rules.md", "Learned Rules.md"]}
+RULE = re.compile(r"(?m)^\*\*([ABC]\d+[a-z]?) ([^*\n]*)")
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def read(path):
+    return open(path, encoding="utf-8").read()
+
+
+def system_rules(text):
+    """({rule id: its text, word for word}, {rule id: title}, version). A rule runs to the next rule or the next '## ' header."""
+    m = re.match(r"# System Rules v(\d+\.\d+)", text)
+    marks = [(x.start(), x.group(1), x.group(2).strip()) for x in RULE.finditer(text)]
+    body, title = {}, {}
+    for i, (pos, rid, ttl) in enumerate(marks):
+        end = marks[i + 1][0] if i + 1 < len(marks) else len(text)
+        nxt = text.find("\n## ", pos)
+        if nxt != -1 and nxt < end:
+            end = nxt + 1
+        if rid in body:
+            raise SystemExit(f"STOP: System Rules has rule {rid} two times. Ask David.")
+        body[rid] = text[pos:end].rstrip("\n") + "\n"; title[rid] = ttl.rstrip(". ")
+    return body, title, (m.group(1) if m else None)
+
+
+def takeoff_rules(text):
+    """({section number: text}, version). The change log is left out."""
+    m = re.match(r"# FB Takeoff Rules v(\d+\.\d+)", text)
+    cut = text.find("\n## Change log")
+    main = text[:cut] if cut != -1 else text
+    parts = re.split(r"(?m)^(?=## \d+\. )", main)
+    sec = {re.match(r"## (\d+)\. ", p).group(1): p.rstrip("\n") + "\n" for p in parts if re.match(r"## \d+\. ", p)}
+    return sec, (m.group(1) if m else None), parts[0]
+
+
+def table_facts(path):
+    from openpyxl import load_workbook
+    wb = load_workbook(path, data_only=True, read_only=True)
+    if "Read Me" not in wb.sheetnames or "Wall Rates" not in wb.sheetnames:
+        return None, "it has no Read Me or Wall Rates tab"
+    a1 = str(next(wb["Read Me"].iter_rows(min_row=1, max_row=1, values_only=True))[0] or "")
+    v = re.search(r"v(\d+\.\d+)", a1)
+    rows = list(wb["Wall Rates"].iter_rows(values_only=True)); head = [str(c) for c in rows[0]]
+    if "Normal" not in head:
+        return None, "the Wall Rates tab has no Normal column"
+    n = head.index("Normal")
+    empty = [f"{r[0]} {r[1]}" for r in rows[1:] if r and r[0] and r[1] and not isinstance(r[n], (int, float))]
+    if empty:
+        return None, "these Wall Rates rows have no calculated Normal rate (the file was saved without a recalculation): " + ", ".join(empty[:4])
+    return (v.group(1) if v else None), None
+
+
+def run(kit, stage, out, extra_rules):
+    stops, ok, rec = [], [], {"kind": "fb-job-start/1", "tool": f"print kit checks/job_start.py v{VERSION}", "stage": stage, "files": {}}
+    P = lambda *n: os.path.join(kit, *n)
+    for n in NEEDS[stage]:
+        if not os.path.isfile(P(n)):
+            stops.append(f"STOP: {n} is not in the kit folder. Download the current file from SharePoint _Knowledge.")
+    calcs = list(CALCS.get(stage, []))
+    for n in calcs:
+        if not os.path.isfile(P("Takeoff Calculator", n)):
+            stops.append(f"STOP: Takeoff Calculator/{n} is not in the kit folder.")
+    calcs += [n for n in OPTIONAL.get(stage, []) if os.path.isfile(P("Takeoff Calculator", n))]
+    if stops:
+        return stops, ok, rec, None
+    for n in NEEDS[stage]:
+        rec["files"][n] = {"sha256": sha256(P(n)), "bytes": os.path.getsize(P(n))}
+    # System Rules
+    sr = read(P("System Rules.md")); body, title, srv = system_rules(sr)
+    if not srv:
+        stops.append("STOP: System Rules.md does not start with '# System Rules v<number>'.")
+    want = list(dict.fromkeys(STAGES[stage] + list(extra_rules)))
+    for r in want:
+        if r not in body:
+            stops.append(f"STOP: System Rules has no rule {r} (the {stage} stage needs it). Ask David.")
+    rec["files"]["System Rules.md"]["version"] = srv
+    if stage == "price":
+        c8 = body.get("C8", "").lower()
+        if not all(k in c8 for k in ("general conditions", "overhead", "profit", "sales tax")):
+            stops.append("STOP: rule C8 does not name general conditions, overhead, profit and sales tax. The pricing calculator cannot read it. Ask David.")
+    # Takeoff Rules
+    tsec, trv, thead = {}, None, ""
+    if "Takeoff Rules.md" in NEEDS[stage]:
+        tr = read(P("Takeoff Rules.md")); tsec, trv, thead = takeoff_rules(tr)
+        if not trv:
+            stops.append("STOP: Takeoff Rules.md does not start with '# FB Takeoff Rules v<number>'.")
+        for s in TAKEOFF_SECTIONS.get(stage, []):
+            if s not in tsec:
+                stops.append(f"STOP: Takeoff Rules has no section {s}.")
+        rec["files"]["Takeoff Rules.md"]["version"] = trv
+    # Lay Rate Table
+    if "Lay Rate Table.xlsx" in NEEDS[stage]:
+        tv, why = table_facts(P("Lay Rate Table.xlsx"))
+        if why:
+            stops.append(f"STOP: Lay Rate Table.xlsx cannot be used: {why}. Ask David.")
+        rec["files"]["Lay Rate Table.xlsx"]["version"] = tv
+    # Learned Rules
+    if "Learned Rules.md" in NEEDS[stage]:
+        lr = read(P("Learned Rules.md")); n = len(re.findall(r"(?m)^- LR \d+\.", lr))
+        if not n:
+            stops.append("STOP: Learned Rules.md has no rules (lines that start '- LR <n>.').")
+        rec["learned_rules_sha256"] = rec["files"]["Learned Rules.md"]["sha256"]; rec["files"]["Learned Rules.md"]["rules"] = n
+    # calculators
+    vers = {}
+    for n in calcs:
+        src = read(P("Takeoff Calculator", n)); m = re.search(r'(?m)^VERSION = "([^"]+)"', src)
+        try:
+            ast.parse(src)
+        except SyntaxError as e:
+            stops.append(f"STOP: Takeoff Calculator/{n} is not valid code (line {e.lineno}). The download is damaged: get it again.")
+        if not m:
+            stops.append(f"STOP: Takeoff Calculator/{n} has no VERSION line.")
+        vers[n] = m.group(1) if m else None
+        rec["files"]["Takeoff Calculator/" + n] = {"sha256": sha256(P("Takeoff Calculator", n)), "version": vers[n]}
+    if tsec and calcs:                                   # the rules and the code must be the same release
+        log = read(P("Takeoff Rules.md")); cut = log.find("\n## Change log")
+        for label, fn in (("takeoff calculator", "takeoff_calc.py.txt"), ("pricing calculator", "price_takeoff.py.txt")):
+            said = re.search(label + r" v(\d+\.\d+)", log[cut:], re.I) if cut != -1 else None
+            if fn in vers and said and vers[fn] and said.group(1) != vers[fn]:
+                stops.append(f"STOP: Takeoff Rules (newest change-log entry that names it) says {label} v{said.group(1)}, "
+                             f"but Takeoff Calculator/{fn} is v{vers[fn]}. The rules and the code are not the same release. Ask David.")
+    if stops:
+        return stops, ok, rec, None
+    # ---- write
+    os.makedirs(os.path.join(out, "code"), exist_ok=True)
+    for n in calcs:
+        shutil.copyfile(P("Takeoff Calculator", n), os.path.join(out, "code", n[:-4]))
+    parts = [f"# Stage Brief: {stage}\n",
+             f"Cut by print kit checks/job_start.py v{VERSION} from System Rules v{srv}"
+             + (f" and Takeoff Rules v{trv}" if tsec and TAKEOFF_SECTIONS.get(stage) else "")
+             + ". Word for word. System Rules.md is the source of truth: if this brief and the file differ, the file wins. Never edit this brief.\n"]
+    named = set()
+    parts.append("\n## System Rules for this stage\n")
+    for r in want:
+        parts.append("\n" + body[r]); named |= set(re.findall(r"\b([ABC]\d+[a-z]?)\b", body[r]))
+    if tsec and TAKEOFF_SECTIONS.get(stage):
+        parts.append("\n## Takeoff Rules for this stage\n\n" + thead.split("\n", 1)[1].strip() + "\n")
+        for s in TAKEOFF_SECTIONS[stage]:
+            parts.append("\n" + tsec[s])
+    if stage == "proposal":
+        parts.append("\n## Learned Rules (in full)\n\n" + read(P("Learned Rules.md")))
+    others = sorted((named & set(body)) - set(want), key=lambda x: (x[0], int(re.sub(r"\D", "", x)), x))
+    parts.append("\n## Rules named above that are NOT in this brief\nRead one with `job_start.py <kit> --rule <id>` when the work touches it.\n"
+                 + "".join(f"- {r}: {title[r]}\n" for r in others))
+    brief = "".join(parts); bp = os.path.join(out, f"Stage Brief - {stage}.md")
+    with open(bp, "w", encoding="utf-8") as f:
+        f.write(brief)
+    rec["brief"] = {"file": os.path.basename(bp), "bytes": len(brief.encode()), "rules": want, "not_included": others}
+    with open(os.path.join(out, "start.json"), "w", encoding="utf-8") as f:
+        json.dump(rec, f, indent=1, ensure_ascii=False); f.write("\n")
+    for n, d in rec["files"].items():
+        ok.append(f"OK: {n}" + (f" v{d['version']}" if d.get("version") else "") + f"  {d['sha256'][:12]}…"
+                  + (f"  ({d['rules']} rules)" if d.get("rules") else ""))
+    full = sum(os.path.getsize(P(n)) for n in NEEDS[stage] if n.endswith(".md"))
+    ok.append(f"OK: {os.path.basename(bp)}  {len(brief.encode()):,} bytes to read (the files are {full:,} bytes)  rules: {', '.join(want)}")
+    if calcs:
+        ok.append("OK: calculators copied to " + os.path.join(out, "code") + " and each one compiles")
+    if "learned_rules_sha256" in rec:
+        ok.append(f"learned_rules_sha256 for the bid JSON: {rec['learned_rules_sha256']}")
+    return stops, ok, rec, bp
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("kit"); ap.add_argument("--stage", choices=sorted(STAGES)); ap.add_argument("--out")
+    ap.add_argument("--rule", action="append", default=[], help="with --stage: add this rule to the brief; alone: print it")
+    a = ap.parse_args()
+    if not os.path.isdir(a.kit):
+        sys.exit(f"STOP: kit folder not found: {a.kit}")
+    if not a.stage:
+        if not a.rule:
+            sys.exit("give --stage, or --rule <id> to print a rule")
+        p = os.path.join(a.kit, "System Rules.md")
+        if not os.path.isfile(p):
+            sys.exit("STOP: System Rules.md is not in the kit folder.")
+        body, _, _ = system_rules(read(p))
+        for r in a.rule:
+            if r not in body:
+                sys.exit(f"STOP: System Rules has no rule {r}.")
+            print(body[r])
+        return 0
+    if not a.out:
+        sys.exit("give --out <work folder>")
+    stops, ok, rec, _ = run(a.kit, a.stage, a.out, a.rule)
+    if stops:
+        for s in stops:
+            print(s)
+        print("RESULT: STOP — nothing was written. Tell David; never work around a stop.")
+        return 1
+    for line in ok:
+        print(line)
+    print(f"RESULT: ready for the {a.stage} stage")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

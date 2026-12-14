@@ -148,6 +148,7 @@ def grand_totals(wb):
 
 
 COMPACT_ROW = ["cls", "id", "desc", "amount", "units", "qty", "qty_units", "labor", "material", "mandays", "wall"]
+CHAT_WALL_ID = "-CHAT"      # id of a wall row made by chat_estimate.py ("12-CHAT"): the crew's laying labor
 COMPACT_TOTALS = ["material", "misc_taxable", "tax_rate", "mat_total", "crew_total", "equip_total", "misc_total",
                   "sub_total", "clean_total", "oh_pct", "profit_pct", "bid_price", "labor_base_total", "crew_base",
                   "crew_cost", "equip_cost"]
@@ -167,8 +168,11 @@ def load(path):
     if path.lower().endswith(".json"):
         c = json.load(open(path, encoding="utf-8"))
         rows = [dict(zip(COMPACT_ROW, r)) for r in c["rows"]]
-        for r in rows:
+        for r, src in zip(rows, c["rows"]):
             r.setdefault("wall", "")
+            # 12th value (chat_estimate.py v1.2): the part of the row's labor paid by the hour (the crew).
+            # Not there (Tradesmen, system, chat v1.1) = None: every labor dollar is treated as crew, as before.
+            r["crew"] = num(src[11]) if len(src) > 11 else None
         for r in rows:
             for k in ("amount", "qty", "labor", "material", "mandays"):
                 r[k] = num(r[k])
@@ -177,6 +181,8 @@ def load(path):
         g["job_title"], g["job_number"] = c.get("job_title", ""), c.get("job_number", "")
         g["wages"] = {k: num(v) for k, v in c.get("wages", {}).items()}
         g["hours"] = {k: num(v) for k, v in c.get("hours", {}).items()}
+        # chat_estimate.py v1.2: base wages of the crew lines only (what "hours" were paid). None when not given.
+        g["crew_paid"] = num(c["crew_paid"]) if c.get("crew_paid") not in (None, "") else None
         return rows, g
     wb = sheets(path)
     return material_rows(wb), grand_totals(wb)
@@ -252,6 +258,11 @@ def compute(path, map_path, project="", bid_id="", wall_grout=None, source="trad
          for b in UNIT_TYPES + OTHER}
     for r in rows:
         r["kind"] = U.labor_kind(r["cls"], f'{r["id"]} {r["desc"]}')
+        if source == "chat" and str(r["id"]).endswith(CHAT_WALL_ID):
+            # One row per wall from chat_estimate.py: the crew's laying labor. Its text is the wall label David
+            # gave ("2-#5 at 24 in.", "grouted solid"), which must not turn the laying crew into rebar or grout labor.
+            r["kind"] = "lay"
+    crew_split = source == "chat" and bool(g.get("crew_paid"))     # chat v1.2: crew dollars are known for each row
     D = {b: {} for b in UNIT_TYPES}      # direct line items per unit type and size (Bid Metrics Units)
     support = {"cmu": [], "veneer": [], "colored_mortar": [], "all": []}
     for r in rows:
@@ -262,9 +273,11 @@ def compute(path, map_path, project="", bid_id="", wall_grout=None, source="trad
                 x["sf"] += r["amount"]
                 x["pieces"] += r["qty"] if r["qty_units"].lower().startswith("piece") else 0
                 sz = U.size_of(b, f'{r["id"]} {r["desc"]}')
-                d = D[b].setdefault(sz, dict(sf=0.0, labor=0.0, material=0.0, mandays=0.0, **{f"labor_{k}": 0.0 for k in KINDS}))
+                d = D[b].setdefault(sz, dict(sf=0.0, labor=0.0, material=0.0, mandays=0.0, crew=0.0,
+                                             **{f"labor_{k}": 0.0 for k in KINDS}))
                 d["sf"] += r["amount"]; d["labor"] += r["labor"]; d["material"] += r["material"]; d["mandays"] += r["mandays"]
                 d[f'labor_{r["kind"]}'] += r["labor"]
+                d["crew"] += r.get("crew") or 0.0
             elif b == "insulation":
                 x["sf"] += r["amount"]
             x["labor"] += r["labor"]; x["material"] += r["material"]; x["mandays"] += r["mandays"]
@@ -381,6 +394,10 @@ def compute(path, map_path, project="", bid_id="", wall_grout=None, source="trad
             raw[(b, sz)] = dict(sf=d["sf"], labor=lab * crew_ratio, material=mat, mandays=d["mandays"] + sup["mandays"] * sh,
                                 sell=lab * labor_factor + mat * mat_factor,
                                 **{f"labor_{k}": (d[f"labor_{k}"] + sup[f"labor_{k}"] * sh) * crew_ratio for k in KINDS})
+            if crew_split:
+                # Only the crew is paid by the hour. Item labor (grout, rebar, cleaning priced per unit) is not
+                # priced again at the standard wages, and its hours count at the standard crew rate (units.hours_fields).
+                raw[(b, sz)]["crew_labor"] = d["crew"] * crew_ratio
     q, pooled = cmu_quantities(rows, {k: v["sf"] for k, v in raw.items() if k[0].startswith("cmu") and v["sf"] > 0})
     for k, v in q.items():
         raw[k].update(v)
@@ -436,20 +453,32 @@ def compute(path, map_path, project="", bid_id="", wall_grout=None, source="trad
     row["openings_per_100sf"] = round(100 * df / row["wall_sf_total"], 2) if row["wall_sf_total"] and df else None
     row["wages_bumped"] = ("y" if row["wages_vs_standard"] > 0.01 else "n") if row.get("wages_vs_standard") is not None else None
     row["_factors"] = (labor_factor / crew_ratio if crew_ratio else 0, mat_factor)
-    row["_v2"] = v2_factors(g.get("hours", {}), g.get("crew_base"))
+    if crew_split:
+        if abs(sum(r.get("crew") or 0.0 for r in rows) - g["crew_paid"]) > 1:
+            sys.exit("STOP: the compact JSON's crew dollars on the rows do not add up to crew_paid "
+                     "(make it again with chat_estimate.py --compact)")
+        row["_v2"] = v2_factors(g.get("hours", {}), g["crew_paid"], item_labor=True)
+    else:
+        row["_v2"] = v2_factors(g.get("hours", {}), g.get("crew_base"))
     row["labor_std_ratio"] = row["_v2"].get("std_ratio") or ""
     return row
 
 
-def v2_factors(hours, crew_base):
+def v2_factors(hours, crew_base, item_labor=False):
     """From the Crew Page: whole-crew hours per $ of base labor, and standard-wage labor / priced labor.
     Both come from the same hours, so a wage bump moves the dollars but not the hours (David, Nov 5 2026).
-    hours: {Bricklayer, Forman, Labor, Operator: hours}; crew_base: Crew Page base wages $. {} when either is missing."""
+    hours: {Bricklayer, Forman, Labor, Operator: hours}; crew_base: Crew Page base wages $. {} when either is missing.
+    item_labor (chat estimates, v1.2): crew_base is the crew lines only and the estimate also has labor priced per unit
+    (grout, rebar, cleaning). Adds hours_per_std_dollar, so that labor counts hours at the standard crew rate, the
+    same rule as for India's workbooks (india_metrics.py v2b)."""
     H = sum(v or 0 for v in (hours or {}).values())
     if not H or not crew_base:
         return {}
     std = sum((hours.get(k) or 0) * STD_WAGES[k] for k in STD_WAGES)
-    return {"hours_per_labor": H / crew_base, "std_ratio": round(std / crew_base, 4) if std else None}
+    f = {"hours_per_labor": H / crew_base, "std_ratio": round(std / crew_base, 4) if std else None}
+    if item_labor:
+        f["hours_per_std_dollar"] = H / std if std else 0.0
+    return f
 
 
 if __name__ == "__main__":

@@ -174,6 +174,48 @@ class Case(unittest.TestCase):
     def test_stop_learned_rules_empty(self):
         (self.k / "Learned Rules.md").write_text("# Learned Rules\n(none yet)\n"); self.stops("proposal", "has no rules")
 
+    # ---- v1.2 (Part 6): a code folder for each stage that runs a calculator; compare_tradesmen at price
+    FOUR = {"takeoff_calc.py", "price_takeoff.py", "check_estimate_proof.py", "system_metrics.py"}
+
+    def code(self):
+        d = self.o / "code"
+        return {p.name for p in d.iterdir()} if d.exists() else None
+
+    def test_proposal_and_done_have_their_own_code_folder(self):
+        for st in ("price", "proposal", "done"):
+            self.assertEqual(self.run_tool(st)[0], 0, st)
+            self.assertEqual(self.code(), self.FOUR, st)
+            for n in self.FOUR:                                   # byte for byte, .txt dropped
+                self.assertEqual((self.o / "code" / n).read_bytes(), (self.k / "Takeoff Calculator" / (n + ".txt")).read_bytes())
+            import shutil; shutil.rmtree(self.o)
+
+    def test_stages_with_no_calculator_make_no_code_folder(self):
+        self.assertEqual(self.run_tool("start")[0], 0)
+        self.assertIsNone(self.code())
+
+    def test_price_copies_compare_tradesmen_when_it_is_in_the_kit(self):
+        self.assertEqual(self.run_tool("price")[0], 0); self.assertNotIn("compare_tradesmen.py", self.code())
+        import shutil; shutil.rmtree(self.o)
+        (self.k / "Takeoff Calculator" / "compare_tradesmen.py.txt").write_text('"""made-up"""\nVERSION = "1.2"\n')
+        for st in ("takeoff", "price"):
+            self.assertEqual(self.run_tool(st)[0], 0, st); self.assertIn("compare_tradesmen.py", self.code(), st); shutil.rmtree(self.o)
+        self.assertEqual(self.run_tool("proposal")[0], 0); self.assertNotIn("compare_tradesmen.py", self.code())
+
+    def test_proposal_and_done_brief_hold_no_takeoff_rules_section(self):
+        for st in ("proposal", "done"):
+            self.assertEqual(self.run_tool(st)[0], 0)
+            b = self.brief(st)
+            self.assertNotIn("## Takeoff Rules for this stage", b); self.assertNotIn("## 1. Section 1", b)
+            self.assertNotIn("Takeoff Rules v", b.split("\n")[1])
+
+    def test_stop_proposal_and_done_when_rules_and_code_are_not_the_same_release(self):
+        (self.k / "Takeoff Rules.md").write_text(takeoff_rules(price="1.22"))
+        for st in ("proposal", "done"):
+            self.stops(st, "not the same release")
+
+    def test_stop_done_without_takeoff_rules_or_table(self):
+        (self.k / "Takeoff Rules.md").unlink(); self.stops("done", "Takeoff Rules.md is not in the kit folder")
+
 
 if __name__ == "__main__":
     unittest.main()

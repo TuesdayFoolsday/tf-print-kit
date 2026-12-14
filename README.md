@@ -32,6 +32,24 @@ A STOP writes nothing. The stage lists were proven by a replay of 3 past jobs (v
 with a new replay: make the five briefs, then `python3 checks/stage_replay.py <out folder>` (85 steps, each with the
 rule it needs; exit 1 when a rule is not in a brief).
 
+From v1.2 each stage that runs a calculator has its own `<out>/code`: `takeoff` (takeoff calculator), `price`,
+`proposal` and `done` (the four calculators). `takeoff` and `price` also copy `compare_tradesmen` when it is in the kit
+folder. `proposal` and `done` also need Takeoff Rules.md and the Lay Rate Table, for the rules-and-code release check.
+
+## Replay tests (before each change to a skill, a rule file or a calculator)
+
+    python3 checks/job_replay.py run "<Tests folder>" --code <code folder> --kit "<kit folder>"     # one PASS or FAIL
+    python3 checks/job_replay.py diff "<approved Takeoff Input>" "<Takeoff Input a fresh chat wrote from the dictation>"
+    python3 checks/job_replay.py freeze "<Tests folder>" --code <code> --job <slug> --approved "<David's words, time>"
+
+`run` = the test set (`run_regression.py`), then for each job in `<Tests>/replay/<slug>/`: the fixture files are
+unchanged (SHA-256), the same takeoff line by line, the same price to the cent with the same Labor, Material and
+Equipment tabs, the proof check, and gate e when the job has its files; with `--kit` also the five Stage Briefs and
+`stage_replay.py`. `diff` is the code half of the dictation replay: only a chat can read the dictation, so a chat that
+has not seen the input writes one, and `diff` lists each measured difference (walls, openings, grout, speed words,
+crew, job items). The job data is in SharePoint `_Knowledge/Takeoff Calculator/Tests/replay`, never in this public repo.
+`freeze` never writes over an expected result without `--replace "<David's words>"`.
+
 ## Estimate Lines (a price built in chat)
 
     python3 metrics/chat_estimate.py "<Project> - Estimate Lines - <date HHMM> CT.json" --xlsx "<Project> - Estimate - <date HHMM> CT.xlsx"

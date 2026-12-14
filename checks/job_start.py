@@ -26,10 +26,16 @@ rules; the Standing limits are in every brief; Learned Rules are in the price br
 the price brief. Each chat runs the `start` stage first, so a rule in `start` is read in every chat. The rule text that
 was only in the /job and /takeoff skills is now System Rules A37, A38, A39 (v2.04) and Takeoff Rules section 1 (v1.35):
 A37 and A38 are in `start`, A39 in `done`. With System Rules v2.03 or older, `start` and `done` STOP ("no rule A37").
+
+v1.2 (David 2026-12-14, Part 6 of the rebuild): each stage that runs a calculator has its own `<out>/code`. `proposal`
+(proof check) and `done` (proof check, Bid Metrics row) copy the same four calculators as `price`, and they also need
+Takeoff Rules.md and the Lay Rate Table, so the rules-and-code release check runs there too (no Takeoff Rules section
+goes in their briefs). `price` also copies `compare_tradesmen` when it is in the kit folder. A stage with no calculator
+makes no `code` folder.
 """
 import argparse, ast, hashlib, json, os, re, shutil, sys
 
-VERSION = "1.1"
+VERSION = "1.2"
 # System Rules sections for each chat stage. A0 (chat first) is in every stage.
 STAGES = {
     # start: lock, folder, prices, the upload paths (C2) + connect the kit and courier (C7), IDs (C1), filing and names
@@ -52,14 +58,16 @@ STAGES = {
 TAKEOFF_SECTIONS = {"takeoff": [str(n) for n in range(1, 13)], "price": ["10", "13"]}
 LEARNED_IN_BRIEF = ("price", "proposal")                # Learned Rules in full (v1.0: proposal only)
 STANDING = re.compile(r"(?m)^\*\*Standing limits\b")
-CALCS = {"takeoff": ["takeoff_calc.py.txt"],
-         "price": ["takeoff_calc.py.txt", "price_takeoff.py.txt", "check_estimate_proof.py.txt", "system_metrics.py.txt"]}
-OPTIONAL = {"takeoff": ["compare_tradesmen.py.txt"]}          # used only when a Tradesmen export of the job exists
+PRICE_CALCS = ["takeoff_calc.py.txt", "price_takeoff.py.txt", "check_estimate_proof.py.txt", "system_metrics.py.txt"]
+# v1.2: proposal (proof check) and done (proof check, Bid Metrics row) get their own copy, the same four as price
+CALCS = {"takeoff": ["takeoff_calc.py.txt"], "price": PRICE_CALCS, "proposal": PRICE_CALCS, "done": PRICE_CALCS}
+# used only when a Tradesmen export of the job exists (v1.2: price too, A35 step 6)
+OPTIONAL = {"takeoff": ["compare_tradesmen.py.txt"], "price": ["compare_tradesmen.py.txt"]}
 NEEDS = {"start": ["System Rules.md", "Learned Rules.md"],
          "takeoff": ["System Rules.md", "Takeoff Rules.md", "Lay Rate Table.xlsx"],
          "price": ["System Rules.md", "Takeoff Rules.md", "Lay Rate Table.xlsx", "Learned Rules.md"],
-         "proposal": ["System Rules.md", "Learned Rules.md", "Scope Library.md", "Quote Defaults.md"],
-         "done": ["System Rules.md", "Learned Rules.md"]}
+         "proposal": ["System Rules.md", "Learned Rules.md", "Scope Library.md", "Quote Defaults.md", "Takeoff Rules.md", "Lay Rate Table.xlsx"],
+         "done": ["System Rules.md", "Learned Rules.md", "Takeoff Rules.md", "Lay Rate Table.xlsx"]}
 RULE = re.compile(r"(?m)^\*\*([ABC]\d+[a-z]?) ([^*\n]*)")
 
 
@@ -203,7 +211,9 @@ def run(kit, stage, out, extra_rules):
     if stops:
         return stops, ok, rec, None
     # ---- write
-    os.makedirs(os.path.join(out, "code"), exist_ok=True)
+    os.makedirs(out, exist_ok=True)
+    if calcs:
+        os.makedirs(os.path.join(out, "code"), exist_ok=True)
     for n in calcs:
         shutil.copyfile(P("Takeoff Calculator", n), os.path.join(out, "code", n[:-4]))
     parts = [f"# Stage Brief: {stage}\n",

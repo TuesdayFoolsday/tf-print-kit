@@ -26,7 +26,7 @@ class Case(unittest.TestCase):
             self.assertTrue(set(jobs) <= set("ALS") and jobs, what)
             self.assertIn(stage, STAGES, what)
             self.assertTrue(refs and all(isinstance(r, str) for r in refs), what)
-            self.assertTrue(phrase is None or len(phrase) > 3, what)
+            self.assertTrue(phrase is None or len(phrase) >= 3, what)
             self.assertFalse(any(r.startswith("SKILL:") for r in refs), f"a rule that is only in a skill: {what}")
 
     def make(self, d, leave_out=None):

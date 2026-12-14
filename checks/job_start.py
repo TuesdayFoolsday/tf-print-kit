@@ -23,7 +23,9 @@ A STOP is reported to David and never worked around.
 v1.1 (David 2026-12-14, "Yes" to corrections 1 and 2 after the replay of ACC Fort Worth 60%, Lennar Ranchland WTP and
 Project Lone Star: 25 of 85 replayed steps needed a rule that no brief held). The stage lists below now hold those
 rules; the Standing limits are in every brief; Learned Rules are in the price brief; Takeoff Rules section 10 is in
-the price brief. Each chat runs the `start` stage first, so a rule in `start` is read in every chat.
+the price brief. Each chat runs the `start` stage first, so a rule in `start` is read in every chat. The rule text that
+was only in the /job and /takeoff skills is now System Rules A37, A38, A39 (v2.04) and Takeoff Rules section 1 (v1.35):
+A37 and A38 are in `start`, A39 in `done`. With System Rules v2.03 or older, `start` and `done` STOP ("no rule A37").
 """
 import argparse, ast, hashlib, json, os, re, shutil, sys
 
@@ -31,8 +33,11 @@ VERSION = "1.1"
 # System Rules sections for each chat stage. A0 (chat first) is in every stage.
 STAGES = {
     # start: lock, folder, prices, the upload paths (C2) + connect the kit and courier (C7), IDs (C1), filing and names
-    # (B2, C4), addenda (A17), the Bids task (A14), the handoff file and the /takeoff lock (A33), task words (A10a, A11)
-    "start":    ["A0", "B1a", "B13", "C2", "C7", "C1", "B2", "C4", "A17", "A14", "A33", "A10a", "A11"],
+    # (B2, C4), addenda (A17), the Bids task (A14), the handoff file and the /takeoff lock (A33), tasks: create, close,
+    # words, no duplicate (A34, A10a, A11)
+    # A37 = the /job start steps and the session rules, A38 = /job check and /job pause (System Rules v2.04: the rule
+    # text that was only in the /job skill)
+    "start":    ["A0", "A37", "A38", "B1a", "B13", "C2", "C7", "C1", "B2", "C4", "A17", "A14", "A33", "A34", "A10a", "A11"],
     # takeoff: + the Conditions note at approval (A15 f) and saved code only / input keys (A35 a, d, e)
     "takeoff":  ["A0", "A33", "A15", "A35"],
     # price: + the Conditions note when David adds conditions in /job (A15 f)
@@ -40,7 +45,8 @@ STAGES = {
     # proposal: + the Snapshot (B9); proposal names (C4) are in start
     "proposal": ["A0", "A36", "B6", "B8", "C6", "B9"],
     # done: + the final Bid Metrics row (A35 step 7, B7), the Snapshot (B9, A35 f), the stage tag (A14), task words
-    "done":     ["A0", "A15", "B1a", "B5", "B16", "C1", "C6", "A35", "B7", "B9", "A14", "A10a", "A11"],
+    # A39 = /job done: the closing summary, the write order, the special cases (System Rules v2.04)
+    "done":     ["A0", "A39", "A15", "B1a", "B5", "B16", "C1", "C6", "A35", "B7", "B9", "A14", "A10a", "A11"],
 }
 # Takeoff Rules "## N." sections. price: section 10 holds "a change after the approval needs a new read-back".
 TAKEOFF_SECTIONS = {"takeoff": [str(n) for n in range(1, 13)], "price": ["10", "13"]}

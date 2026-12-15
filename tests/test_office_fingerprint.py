@@ -104,14 +104,6 @@ class OutlookEmail(unittest.TestCase):
     def test_name_does_not_matter(self):
         self.assertIsNotNone(self.fp(ole_file(), "no ending"))
 
-    def test_missing_olefile_says_so(self):
-        from contextlib import redirect_stderr
-        from unittest import mock
-        err = io.StringIO()
-        with mock.patch.dict(sys.modules, {"olefile": None}), redirect_stderr(err):
-            self.assertIsNone(self.fp(ole_file()))
-        self.assertIn("olefile is not installed", err.getvalue())
-
     def test_plain_zip_and_misnamed_pdf_stay_byte_for_byte(self):
         b = io.BytesIO()
         with zipfile.ZipFile(b, "w") as z:

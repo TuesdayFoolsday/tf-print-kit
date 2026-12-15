@@ -617,14 +617,7 @@ def _office_fingerprint(repo: Path, local: str, size: int) -> dict | None:
     except OSError:
         return None
     if not start.startswith(OFFICE_STARTS):
-        return None
-    if start == OFFICE_STARTS[0]:
-        try:
-            import olefile  # noqa: F401 - verify.py needs it for this kind of file and returns None without it
-        except ImportError:
-            print("! olefile is not installed: an old Office file or Outlook email can't be checked part by part and "
-                  "may fail the check — run: pip install -r requirements.txt", file=sys.stderr)
-            return None
+        return None   # (olefile, which verify.py needs for the old format, comes with the courier: courier/vendor)
     src = Path(repo) / "courier" / "verify.py"
     if not src.is_file():
         return None

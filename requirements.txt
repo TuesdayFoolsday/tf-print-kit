@@ -3,4 +3,3 @@ pypdf>=4.0
 cryptography>=41
 requests>=2.31
 xlrd>=2.0
-olefile>=0.46

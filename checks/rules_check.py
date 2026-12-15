@@ -26,7 +26,7 @@ the rest go on the checklist with "code cannot test this on a <format> estimate"
 """
 import argparse, csv, hashlib, json, math, os, re, sys
 
-VERSION = "1.0"
+VERSION = "1.1"
 CODED = {19, 20, 22, 27, 30, 32, 33}
 ANSWER = re.compile(r"^\s*(applied|n/a|done)\s*:\s*\S.{2,}", re.I | re.S)
 LIGHT = re.compile(r"light\s*-?\s*weight|\bL\.?W\.?\b", re.I)
@@ -87,6 +87,20 @@ def estimate_format(path):
     return "unknown", None
 
 
+# The pricing calculator writes "Bid item: <name> (<type>)", plus " — separate from the base bid" on some items.
+BID_ITEM_TYPE = re.compile(r"\((base|alternate|add|breakout)\)\s*(?:—\s*separate from the base bid\s*)?$", re.I)
+
+
+def system_kind(item):
+    """Kind of a system Estimate's bid item. The type in parentheses decides: the name of an alternate can hold the
+    word "base" ("total in lieu of the base", "separate from the base bid"). An old label with no type is read by its words."""
+    m = BID_ITEM_TYPE.search(item.strip())
+    typ = m.group(1).lower() if m else ("base" if re.search(r"base", item, re.I) else "alternate")
+    if typ == "alternate":
+        return "alternate_in_lieu" if re.search(r"in lieu", item, re.I) else "alternate"
+    return {"base": "base", "add": "alternate_add", "breakout": "breakout"}[typ]
+
+
 def estimate_items(fmt, data, path):
     """[(kind, title, total)] for the bid items the file holds, as far as the format tells."""
     if fmt == "lines":
@@ -98,8 +112,7 @@ def estimate_items(fmt, data, path):
         S = [r for r in data["Summary"].iter_rows(values_only=True)]
         price = next((r[1] for r in S if r and str(r[0] or "") == "BID PRICE" and isinstance(r[1], (int, float))), None)
         item = next((str(r[0]) for r in S if r and str(r[0] or "").startswith("Bid item:")), "Bid item: base")
-        kind = "base" if re.search(r"base", item, re.I) else ("alternate_in_lieu" if re.search(r"in lieu", item, re.I) else "alternate")
-        return [(kind, item, price)] if price is not None else []
+        return [(system_kind(item), item, price)] if price is not None else []
     if fmt == "tradesmen":
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "metrics"))
         import bid_metrics as bm

@@ -18,6 +18,8 @@ For each system Estimate (.xlsx from the /takeoff pricing calculator) two more g
                             (or David's words that no drawing check was made). If the input or the table changed
                             after David approved, the hashes do not match: a new read-back and approval first.
                             Or the words "skipped by David", only when David said to skip it.
+                            Part 7 (David 2026-12-14): a record with an approval from 2026-12-15 must hold the read-back
+                            fingerprint (takeoff_checks.py v1.1): David approved THIS measured input, not an older one.
 There is no switch to turn a gate off. A stop is reported to David; the fix is the missing step, never a way round it.
 """
 import json, os, re, sys
@@ -25,6 +27,7 @@ import json, os, re, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "checks"))
 import rules_check as rc  # noqa: E402
+import takeoff_checks as tch  # noqa: E402  (v1.1: the read-back fingerprint, Part 7)
 
 SKIP = re.compile(r"^\s*skipped by david\b", re.I)
 
@@ -161,6 +164,10 @@ def gate_e(bid, est, pr):
     ap = r.get("approval") or {}
     if not str(ap.get("words") or "").strip() or not str(ap.get("time") or "").strip():
         stop("e", f"the Takeoff Checks record for {name} has no approval words and time from David.")
+    if str(ap.get("time") or "")[:10] >= tch.FINGERPRINT_FROM and not str(ap.get("fingerprint") or "").startswith("TF-"):
+        stop("e", f"the Takeoff Checks record for {name} has no read-back fingerprint (approval from {tch.FINGERPRINT_FROM}: "
+                  "Part 7). Make the record again with checks/takeoff_checks.py v1.1 or later, after a read-back that ends "
+                  "with its `Read-back fingerprint:` line.")
     ad = r.get("addenda") or {}
     folder, reviewed = ad.get("folder_files"), ad.get("reviewed")
     if not isinstance(folder, list) or not isinstance(reviewed, list):
@@ -180,5 +187,5 @@ def gate_e(bid, est, pr):
             stop("e", f"the drawing check for {name} has {dc.get('open_differences')} open difference(s). David decides "
                       "each one before the price goes out.")
     return {"estimate_file": name, "takeoff_input_sha256": r["takeoff_input_sha256"],
-            "lay_rate_table_sha256": r["lay_rate_table_sha256"], "approval": {"words": ap["words"], "time": ap["time"]},
+            "lay_rate_table_sha256": r["lay_rate_table_sha256"], "approval": {"words": ap["words"], "time": ap["time"], "fingerprint": ap.get("fingerprint")},
             "addenda_reviewed": len(reviewed), "drawing_check": dc, "made_by": r.get("made_by")}

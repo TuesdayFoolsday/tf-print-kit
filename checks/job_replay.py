@@ -35,7 +35,7 @@ this public repo. The tests in tests/test_job_replay.py use made-up data only.
 """
 import argparse, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 
-VERSION = "1.0"
+VERSION = "1.1"   # v1.1 (Part 7, Dec 14 2026): the start stage gets the current --skill version from System Rules
 KIND = "fb-job-replay/1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 CALCS = ("takeoff_calc.py", "price_takeoff.py", "check_estimate_proof.py", "system_metrics.py")
@@ -273,7 +273,12 @@ def run(a):
     if a.kit:
         b = os.path.join(work, "briefs"); shutil.rmtree(b, ignore_errors=True); ready = 0
         for s in ("start", "takeoff", "price", "proposal", "done"):
-            q = subprocess.run([sys.executable, os.path.join(HERE, "job_start.py"), a.kit, "--stage", s, "--out", os.path.join(b, s)],
+            sk = []                                       # v1.1: the start stage checks the skill version (job_start v1.3)
+            if s == "start":
+                sys.path.insert(0, HERE); import job_start as _js
+                cur = _js.skill_versions(open(os.path.join(a.kit, "System Rules.md"), encoding="utf-8", errors="replace").read())
+                if cur.get("job"): sk = ["--skill", "job=" + cur["job"]]
+            q = subprocess.run([sys.executable, os.path.join(HERE, "job_start.py"), a.kit, "--stage", s, "--out", os.path.join(b, s)] + sk,
                                capture_output=True, text=True)
             ready += q.returncode == 0
             if q.returncode:

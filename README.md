@@ -22,6 +22,8 @@ Render stops (exit 3, no PDF) unless all three pass — there is no switch to tu
 
     python3 checks/job_start.py <kit folder> --stage start|takeoff|price|proposal|done --out <work folder>
     python3 checks/job_start.py <kit folder> --rule B16                      # print one rule, word for word
+    python3 checks/job_start.py <kit folder> --stage start --skill job=<v> --out <work folder>   # v1.3: the skill version check (System Rules A37)
+    python3 checks/takeoff_checks.py fingerprint --input "<Takeoff Input>"      # v1.1: the last line of each read-back (gate e, Part 7)
 
 The kit folder holds the current `_Knowledge` files under their real names. The tool checks them (versions, a
 calculated rate table, rule C8), copies the calculators to `<out>/code`, and writes `Stage Brief - <stage>.md` and

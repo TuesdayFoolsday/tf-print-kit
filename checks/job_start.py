@@ -32,10 +32,17 @@ v1.2 (David 2026-12-14, Part 6 of the rebuild): each stage that runs a calculato
 Takeoff Rules.md and the Lay Rate Table, so the rules-and-code release check runs there too (no Takeoff Rules section
 goes in their briefs). `price` also copies `compare_tradesmen` when it is in the kit folder. A stage with no calculator
 makes no `code` folder.
+
+v1.3 (David 2026-12-14 9:52 pm CT: the skill version check "in code"): a skill change reaches only a NEW chat (Building 15,
+Dec 14: /job typed again in an open chat used the old skill copy). System Rules A37 names the current skill versions
+("Skill versions: job <v>, takeoff <v>"). The `start` stage needs `--skill job=<v>` or `--skill takeoff=<v>`, the version
+written in the chat's own skill copy. No --skill, or another version, is a STOP: open a new chat and type the command
+again. With no such line in System Rules there is no check (System Rules v2.16 or older).
 """
 import argparse, ast, hashlib, json, os, re, shutil, sys
 
-VERSION = "1.2"
+VERSION = "1.3"
+SKILL_LINE = re.compile(r"(?i)skill versions[^:\n]*:\**\s*([^\n]+)")
 # System Rules sections for each chat stage. A0 (chat first) is in every stage.
 STAGES = {
     # start: lock, folder, prices, the upload paths (C2) + connect the kit and courier (C7), IDs (C1), filing and names
@@ -136,7 +143,13 @@ def table_facts(path):
     return (v.group(1) if v else None), None
 
 
-def run(kit, stage, out, extra_rules):
+def skill_versions(text):
+    """{"job": "2026-12-15", "takeoff": "2026-12-15"} from the line "Skill versions: job <v>, takeoff <v>" (v1.3)."""
+    m = SKILL_LINE.search(text or "")
+    return dict(re.findall(r"/?\b(job|takeoff)\b\W{0,3}(\d{4}-\d{2}-\d{2}[a-z]?)", m.group(1))) if m else {}
+
+
+def run(kit, stage, out, extra_rules, skill=None):
     stops, ok, rec = [], [], {"kind": "fb-job-start/1", "tool": f"print kit checks/job_start.py v{VERSION}", "stage": stage, "files": {}}
     P = lambda *n: os.path.join(kit, *n)
     for n in NEEDS[stage]:
@@ -163,6 +176,20 @@ def run(kit, stage, out, extra_rules):
         if r not in body:
             stops.append(f"STOP: System Rules has no rule {r} (the {stage} stage needs it). Ask David.")
     rec["files"]["System Rules.md"]["version"] = srv
+    cur = skill_versions(sr)
+    if stage == "start" and cur:                          # v1.3: an old skill copy in an open chat stops here
+        name, _, ver = (skill or "").partition("=")
+        name = name.strip().lstrip("/").lower(); ver = ver.strip()
+        if not skill:
+            stops.append("STOP: this chat's skill copy gave no --skill version, so it is older than the current skill "
+                         f"(System Rules: {', '.join(f'{k} {v}' for k, v in sorted(cur.items()))}). Open a NEW chat and type "
+                         "the command again. A skill change reaches only a new chat.")
+        elif name not in cur or ver != cur[name]:
+            stops.append(f"STOP: this chat uses the {name or '?'} skill version {ver or '?'}, and the current one is "
+                         f"{cur.get(name, '(no such skill)')} (System Rules A37). Open a NEW chat and type the command again. "
+                         "A skill change reaches only a new chat.")
+        else:
+            rec["skill"] = {"name": name, "version": ver}
     if stage == "price":
         c8 = body.get("C8", "").lower()
         if not all(k in c8 for k in ("general conditions", "overhead", "profit", "sales tax")):
@@ -258,6 +285,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("kit"); ap.add_argument("--stage", choices=sorted(STAGES)); ap.add_argument("--out")
     ap.add_argument("--rule", action="append", default=[], help="with --stage: add this rule to the brief; alone: print it")
+    ap.add_argument("--skill", help="start stage: <skill>=<version> from the chat's own skill copy (v1.3), e.g. job=2026-12-15")
     a = ap.parse_args()
     if not os.path.isdir(a.kit):
         sys.exit(f"STOP: kit folder not found: {a.kit}")
@@ -275,7 +303,7 @@ def main():
         return 0
     if not a.out:
         sys.exit("give --out <work folder>")
-    stops, ok, rec, _ = run(a.kit, a.stage, a.out, a.rule)
+    stops, ok, rec, _ = run(a.kit, a.stage, a.out, a.rule, a.skill)
     if stops:
         for s in stops:
             print(s)

@@ -600,14 +600,31 @@ def _send_files_then_verify(a: argparse.Namespace, repo: Path, cid: str, state: 
     _upload_finish(a, cid, state, a.timeout)
 
 
-OFFICE_EXT = (".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm", ".doc", ".dot", ".xls", ".xlt", ".ppt", ".pot")
+OFFICE_STARTS = (bytes.fromhex("d0cf11e0a1b11ae1"), b"PK")   # old Office files and Outlook .msg; new Office files
 
 
 def _office_fingerprint(repo: Path, local: str, size: int) -> dict | None:
     """Content fingerprint of an Office file (courier/verify.py, read from the courier clone so both sides use the
-    same code). None for other files, files over 500 MB, or an old courier clone without verify.py."""
-    if not local.lower().endswith(OFFICE_EXT) or size > 500 * 1024 * 1024:
+    same code). None for other files, files over 500 MB, or an old courier clone without verify.py.
+    Decided by how the file starts, not by its name: SharePoint also stamps Outlook emails (.msg), which a list of
+    name endings missed (false alarm Dec 15 2026). verify.fingerprint makes the final call and returns None for a
+    plain .zip or anything else that isn't an Office file; those are still compared byte for byte."""
+    if size > 500 * 1024 * 1024:
         return None
+    try:
+        with open(local, "rb") as fh:
+            start = fh.read(8)
+    except OSError:
+        return None
+    if not start.startswith(OFFICE_STARTS):
+        return None
+    if start == OFFICE_STARTS[0]:
+        try:
+            import olefile  # noqa: F401 - verify.py needs it for this kind of file and returns None without it
+        except ImportError:
+            print("! olefile is not installed: an old Office file or Outlook email can't be checked part by part and "
+                  "may fail the check — run: pip install -r requirements.txt", file=sys.stderr)
+            return None
     src = Path(repo) / "courier" / "verify.py"
     if not src.is_file():
         return None

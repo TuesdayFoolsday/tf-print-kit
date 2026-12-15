@@ -465,6 +465,8 @@ if __name__ == "__main__":
     ap.add_argument("--notes", default=""); ap.add_argument("--json", action="store_true")
     ap.add_argument("--result-out", default="", help="write the Bid Check result JSON the proposal render gate reads (B8 v1.89)")
     a = ap.parse_args()
+    import metrics_log as _ml
+    a.metrics_id = a.metrics_id or _ml.make_id("india", "", a.project)
     r = compute(a.workbook, a.cost_map, a.tabs, a.project, a.metrics_id, a.bid_id, a.status, a.notes)
     if a.result_out:
         import datetime as _dt, hashlib as _hl

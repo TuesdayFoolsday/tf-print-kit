@@ -15,7 +15,7 @@ estimate_status: final (the estimate behind the price that went out; sets the Bi
 (an earlier or alternate pricing) · draft (unfinished). Values are text; columns must exist in the base header.
 Applied oldest first by (ts, file name); a later patch to the same field wins.
 """
-import argparse, csv, datetime as dt, glob, json, os, re, sys
+import argparse, csv, datetime as dt, glob, hashlib, json, os, re, sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "bidlog"))
 import bid_log as bl   # load / write / read_patches / now_ct
@@ -43,11 +43,49 @@ def with_v2(header, rows=None):
     return header + extra
 
 
-def make_id(source, job_number="", project=""):
+PREFIX = {"tradesmen": "tm", "system": "sy", "chat": "ch", "india": "in"}
+OLD_CUT = 40      # before Dec 14, 2026 the project slug was cut at 40 characters (Costco Roanoke: the base and 2 alternates got one id)
+
+
+def slug(project):
+    """The whole project name, never cut: two bid items with different names never get the same id."""
+    return re.sub(r"[^a-z0-9]+", "-", str(project or "").lower()).strip("-")
+
+
+def make_id(source, job_number="", project="", history=()):
+    """history = Bid Metrics rows (dicts). A row that already has the old, cut id for this same project keeps that id."""
     if source == "tradesmen" and str(job_number).strip():
         return f"tm-{str(job_number).strip()}"
-    slug = re.sub(r"[^a-z0-9]+", "-", project.lower()).strip("-")[:40]
-    return f"{ {'tradesmen': 'tm', 'system': 'sy', 'chat': 'ch'}.get(source, 'in') }-{slug}"
+    full, pre = slug(project), PREFIX.get(source, "in")
+    if not full:
+        raise SystemExit("STOP: no project name, so there is no metrics_id. Give --project.")
+    cut = f"{pre}-{full[:OLD_CUT]}"
+    if cut != f"{pre}-{full}" and any(h.get(KEY) == cut and slug(h.get("project")) == full for h in history):
+        return cut
+    return f"{pre}-{full}"
+
+
+def other_bid(p, project_now):
+    """A whole-row patch (it sets source and project) that would replace the row of a different project. tm- ids come from the
+    Tradesmen job number, where one job keeps one row whatever its title, so they are not judged here."""
+    s = p.get("set") or {}
+    key = str(p.get("metrics_id") or p.get("unit_key") or "")
+    return bool(s.get("source") and s.get("project") and project_now and not key.startswith("tm-")
+                and slug(s["project"]) != slug(project_now))
+
+
+def stop_on_same_id(out_dir, metrics_id, project, status, bid_price):
+    """Before a Bid Check writes: a file already in out_dir with this id for another bid item stops the run, nothing is written."""
+    for f, p, err in (bl.read_patches(out_dir) if out_dir and os.path.isdir(out_dir) else []):
+        s = (p or {}).get("set") or {}
+        if err or (p or {}).get(KEY) != metrics_id or not s.get("source"):
+            continue
+        two_final = status == "final" == s.get("estimate_status") and str(s.get("bid_price", "")) != str(bid_price)
+        if slug(s.get("project")) != slug(project) or two_final:
+            raise SystemExit(f"STOP: {metrics_id} is already in {os.path.basename(f)} for '{s.get('project')}' at "
+                             f"{s.get('bid_price')}. This run is '{project}' at {bid_price}. One would replace the other. "
+                             "Give each bid item its own --project name. If this is a new price for the same item, use a new "
+                             "output folder. Nothing was written.")
 
 
 def validate(p, header, base_ids):
@@ -92,6 +130,9 @@ def merge(base_path, pdir):
         if errs:
             warns.append(f"⚠ {name}: " + "; ".join(errs) + " — skipped"); continue
         k = p.get(K)
+        if k in idx and other_bid(p, rows[idx[k]][header.index("project")]):
+            warns.append(f"⚠ {name}: {k} is the row of '{rows[idx[k]][header.index('project')]}'; this file is "
+                         f"'{p['set']['project']}'. It would replace a different bid — skipped"); continue
         if k not in idx:
             rows.append([k] + [""] * (len(header) - 1)); idx[k] = len(rows) - 1
         row = rows[idx[k]]
@@ -111,7 +152,10 @@ def write_patch(p, header, base_ids, out_dir):
         return None
     os.makedirs(out_dir, exist_ok=True)
     stamp = p["ts"][:16].replace("T", " ").replace(":", "")
-    name = f"{stamp} {re.sub(r'[^A-Za-z0-9._-]+', '-', p[KEY])[:110]}.json"
+    key = re.sub(r"[^A-Za-z0-9._-]+", "-", p[KEY])
+    if len(key) > 110:         # a long key keeps its own file name: the cut part is replaced by a fingerprint of the whole key
+        key = f"{key[:99]}-{hashlib.sha256(p[KEY].encode()).hexdigest()[:10]}"
+    name = f"{stamp} {key}.json"
     path = os.path.join(out_dir, name)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(p, f, ensure_ascii=False, indent=1); f.write("\n")

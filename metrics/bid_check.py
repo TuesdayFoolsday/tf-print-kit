@@ -121,12 +121,13 @@ def main():
                 r[k] = v
         if not a.grout and not a.grout_walls and cond.get("grout"):
             a.grout = "; ".join(f"{k[1]}:{cond['grout']}" for k in raw if k[0].startswith("cmu") and len(k) == 2)
-    r["metrics_id"] = ml.make_id(a.source, r.get("job_number", ""), r["project"])
-    r["estimate_status"] = a.status
     hist = []
     if os.path.exists(a.history):
         with open(a.history, newline="", encoding="utf-8") as f:
             hist = list(csv.DictReader(f))
+    r["metrics_id"] = ml.make_id(a.source, r.get("job_number", ""), r["project"], hist)
+    r["estimate_status"] = a.status
+    ml.stop_on_same_id(a.pending_out, r["metrics_id"], r["project"], a.status, r["bid_price"])
     prev = next((h for h in hist if h.get("project") == r["project"]), None)
     r["notes"] = a.note or (prev or {}).get("notes", "")
     hist = [h for h in hist if h.get("project") != r["project"] and h.get("metrics_id") != r["metrics_id"]]

@@ -38,10 +38,14 @@ Dec 14: /job typed again in an open chat used the old skill copy). System Rules 
 ("Skill versions: job <v>, takeoff <v>"). The `start` stage needs `--skill job=<v>` or `--skill takeoff=<v>`, the version
 written in the chat's own skill copy. No --skill, or another version, is a STOP: open a new chat and type the command
 again. With no such line in System Rules there is no check (System Rules v2.16 or older).
+
+v1.4 (Bid Room build step 4; System Rules v2.24, David 2026-12-18): A40 (the Bid Room page and sweep, the Pre-read and
+the Addenda Review David cells) is in `start`, so every /job and /takeoff chat reads it. With System Rules v2.23 or
+older, `start` STOPs ("no rule A40").
 """
 import argparse, ast, hashlib, json, os, re, shutil, sys
 
-VERSION = "1.3"
+VERSION = "1.4"
 SKILL_LINE = re.compile(r"(?i)skill versions[^:\n]*:\**\s*([^\n]+)")
 # System Rules sections for each chat stage. A0 (chat first) is in every stage.
 STAGES = {
@@ -50,7 +54,8 @@ STAGES = {
     # words, no duplicate (A34, A10a, A11)
     # A37 = the /job start steps and the session rules, A38 = /job check and /job pause (System Rules v2.04: the rule
     # text that was only in the /job skill)
-    "start":    ["A0", "A37", "A38", "B1a", "B13", "C2", "C7", "C1", "B2", "C4", "A17", "A14", "A33", "A34", "A10a", "A11"],
+    # A40 = the Bid Room: the Pre-read and the Addenda Review David cells that /job reads and writes (v1.4)
+    "start":    ["A0", "A37", "A38", "A40", "B1a", "B13", "C2", "C7", "C1", "B2", "C4", "A17", "A14", "A33", "A34", "A10a", "A11"],
     # takeoff: + the Conditions note at approval (A15 f) and saved code only / input keys (A35 a, d, e)
     "takeoff":  ["A0", "A33", "A15", "A35"],
     # price: + the Conditions note when David adds conditions in /job (A15 f)

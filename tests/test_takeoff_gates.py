@@ -61,6 +61,9 @@ class Case(unittest.TestCase):
             base += ["--addenda-folder", str(self.p / "addenda"), "--addenda-review", str(self.p / "review.md")]
         if not any(x in extra for x in ("--drawing-check", "--no-drawing-check")):
             base += ["--drawing-check", str(self.p / "dc.md")]
+        if not any(x in extra for x in ("--pre-read", "--no-pre-read")):
+            (self.p / "estimate").mkdir(exist_ok=True)
+            base += ["--no-pre-read", str(self.p / "estimate")]
         r = subprocess.run([sys.executable, TOOL] + base + list(extra), capture_output=True, text=True)
         self.assertEqual(r.returncode != 0, bool(expect), r.stdout + r.stderr)
         return r.stdout + r.stderr
@@ -137,6 +140,60 @@ class Case(unittest.TestCase):
 
     def test_tool_never_writes_over_a_record(self):
         self.make(); self.assertIn("never written over", self.make(expect=1))
+
+    # ---- Bid Room (takeoff_checks.py v1.2; System Rules v2.24 A40, Takeoff Rules v1.41 section 10)
+    PRE = ("# Pre-read\n\n## Part 2. Conflicts\n| # | Conflict | Sources | Claude's advice | David's ruling (words) | Time |\n"
+           "|---|---|---|---|---|---|\n| 1 | Ashlar pattern | spec p.162; A4.3 (check by eye) | ask the GC | {r1} | {t1} |\n"
+           "| 2 | Tie type | spec p.161 | price DW-10 | {r2} | {t2} |\n\nOpen conflicts: {n}\n")
+
+    def pre(self, r1="", r2="", n=2):
+        (self.p / "pre.md").write_text(self.PRE.format(r1=r1, t1="14:02" if r1 else "", r2=r2, t2="14:03" if r2 else "", n=n))
+        return str(self.p / "pre.md")
+
+    def test_T1_open_conflict_stops(self):
+        out = self.make("--pre-read", self.pre(r1="Random ashlar per the elevations.", n=1), expect=1)
+        self.assertIn("1 open conflict", out); self.assertIn("2", out)
+        self.assertFalse((self.p / "checks.json").exists())
+
+    def test_T1_wrong_last_line_stops(self):
+        self.assertIn("says Open conflicts: 0", self.make("--pre-read", self.pre(r1="ok", n=0), expect=1))
+        (self.p / "pre.md").write_text(self.PRE.format(r1="a", t1="1", r2="b", t2="2", n=0).replace("Open conflicts: 0", ""))
+        self.assertIn("no last line", self.make("--pre-read", str(self.p / "pre.md"), expect=1))
+
+    def test_T2_no_open_conflicts_goes_on(self):
+        self.make("--pre-read", self.pre(r1="Random ashlar.", r2="DW-10 as specified.", n=0))
+        r = json.loads((self.p / "checks.json").read_text())
+        self.assertEqual((r["pre_read"]["open_conflicts"], r["pre_read"]["conflicts"]), (0, 2))
+        self.assertIn("pre-read", subprocess.run([sys.executable, TOOL, "show", str(self.p / "checks.json")],
+                                                 capture_output=True, text=True).stdout)
+
+    def test_T2_pre_read_flag_is_needed(self):
+        base = ["make", "--input", str(self.p / "input.json"), "--table", str(self.p / "table.xlsx"), "--dictation", str(self.p / "log.md"),
+                "--approval", "looks good. I approve.", "--approval-time", "2026-12-14 09:12 CT", "--out", str(self.p / "x.json"),
+                "--addenda-folder", str(self.p / "addenda"), "--addenda-review", str(self.p / "review.md"), "--drawing-check", str(self.p / "dc.md")]
+        r = subprocess.run([sys.executable, TOOL] + base, capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0); self.assertIn("--no-pre-read", r.stdout + r.stderr)
+        (self.p / "est").mkdir(); (self.p / "est" / "Test Job - Pre-read.md").write_text("x")
+        self.assertIn("Give it with --pre-read", self.make("--no-pre-read", str(self.p / "est"), out="y.json", expect=1))
+        (self.p / "estimate").mkdir(exist_ok=True)
+        self.make("--no-pre-read", str(self.p / "estimate"), out="z.json")
+        self.assertTrue(json.loads((self.p / "z.json").read_text())["pre_read"]["none"])
+
+    REV = ("| File in 04 Addenda | Masonry changes | By | David | Time |\n|---|---|---|---|---|\n"
+           "| Addendum 01.pdf | no masonry change | sweep | {d1} | 10:00 |\n| Addendum 02.pdf | 04 22 00 grout | chat | {d2} | |\n")
+
+    def test_T3_addenda_review_columns(self):
+        self.make(out="old.json")                                                          # 2 columns (old file): pass
+        self.assertFalse(json.loads((self.p / "old.json").read_text())["addenda"]["david_marked"])
+        (self.p / "review.md").write_text(self.REV.format(d1="Agree", d2="Agree (in chat)"))  # 5 columns, all marked: pass
+        self.make(out="all.json")
+        self.assertTrue(json.loads((self.p / "all.json").read_text())["addenda"]["david_marked"])
+        (self.p / "review.md").write_text(self.REV.format(d1="Agree", d2=""))               # one empty David cell: stop
+        out = self.make(out="one.json", expect=1)
+        self.assertIn("Addendum 02.pdf", out); self.assertNotIn("Addendum 01.pdf,", out)
+        self.assertFalse((self.p / "one.json").exists())
+        (self.p / "review.md").write_text(self.REV.format(d1="Disagree: grout is 2500", d2="Agree"))
+        self.make(out="dis.json")                                                          # a Disagree mark is a mark
 
     # ---- gate e
     def pr(self):

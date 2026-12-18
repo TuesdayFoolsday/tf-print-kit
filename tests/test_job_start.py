@@ -8,7 +8,7 @@ import job_start as js  # noqa: E402
 from openpyxl import Workbook  # noqa: E402
 
 TOOL = str(ROOT / "checks" / "job_start.py")
-IDS_A = ["A0", "A10a", "A11", "A14", "A15", "A17", "A33", "A34", "A35", "A36", "A37", "A38", "A39"]
+IDS_A = ["A0", "A10a", "A11", "A14", "A15", "A17", "A33", "A34", "A35", "A36", "A37", "A38", "A39", "A40"]
 IDS_B = ["B1a", "B2", "B5", "B6", "B7", "B8", "B9", "B13", "B14", "B16", "B17"]
 IDS_C = ["C1", "C2", "C4", "C6", "C7", "C8"]
 LIMITS = ("**Standing limits (David; made-up).** These win over every other rule in this file.\n"
@@ -115,7 +115,7 @@ class Case(unittest.TestCase):
         self.assertIn("- B5: Title of B5 (LIVE)", tail)
 
     def test_stage_lists_hold_the_rules_the_replay_found(self):                          # v1.1, David 2026-12-14
-        need = {"start": ["A37", "A38", "C7", "C1", "B2", "C4", "A17", "A14", "A33", "A34", "A10a", "A11"], "takeoff": ["A15", "A35"],
+        need = {"start": ["A37", "A38", "A40", "C7", "C1", "B2", "C4", "A17", "A14", "A33", "A34", "A10a", "A11"], "takeoff": ["A15", "A35"],
                 "price": ["A15"], "proposal": ["B9"], "done": ["A39", "A35", "B7", "B9", "A14", "A10a", "A11"]}
         for st, rules in need.items():
             self.assertEqual(self.run_tool(st)[0], 0)
@@ -155,6 +155,9 @@ class Case(unittest.TestCase):
 
     def test_stop_rules_file_older_than_the_skill_rules(self):                          # v1.1: no A37 = an old System Rules
         (self.k / "System Rules.md").write_text(system_rules(drop=("A37",))); self.stops("start", "no rule A37")
+
+    def test_stop_rules_file_older_than_the_bid_room(self):                             # v1.4: no A40 = System Rules v2.23 or older
+        (self.k / "System Rules.md").write_text(system_rules(drop=("A40",))); self.stops("start", "no rule A40")
 
     def test_stop_missing_rule(self):
         (self.k / "System Rules.md").write_text(system_rules(drop=("A35",))); self.stops("price", "no rule A35")

@@ -34,7 +34,8 @@ class Fingerprint(unittest.TestCase):
     def make(self, when="2026-12-16 09:12 CT", out="c.json"):
         r = subprocess.run([sys.executable, TOOL, "make", "--input", str(self.p / "input.json"), "--table", str(self.p / "table.xlsx"),
                             "--dictation", str(self.p / "log.md"), "--approval", "I approve", "--approval-time", when,
-                            "--no-addenda", str(self.p / "addenda"), "--drawing-check", str(self.p / "dc.md"), "--out", str(self.p / out)],
+                            "--no-addenda", str(self.p / "addenda"), "--drawing-check", str(self.p / "dc.md"),
+                            "--no-pre-read", str(self.p / "addenda"), "--out", str(self.p / out)],
                            capture_output=True, text=True)
         return r.returncode, r.stdout + r.stderr
 
